@@ -25,6 +25,11 @@ Create the environment once: `python3 -m venv .venv && .venv/bin/pip install -r 
 
 Prints a one-page summary and writes `docs/instruction_coverage.md`. Exit code 0 means everything passed.
 
+## Other tools
+
+    python3 tools/report_stats.py                     measure the numbers for the report -> docs/report_data.md
+    python3 tools/waveform.py --max-cycles 3000       waveform file build/wave.vcd, open it with: gtkwave build/wave.vcd
+
 ## Assemble a program
 
     python3 tools/assembler.py program.asm -o program.hex -l program.lst
@@ -39,5 +44,5 @@ Prints a one-page summary and writes `docs/instruction_coverage.md`. Exit code 0
 | `firmware/` | `arm.asm`, the robot arm firmware |
 | `server/` | Flask server (`app.py`) |
 | `web/` | The web page: `index.html`, `style.css`, `js/` (plain ES modules, no build step) |
-| `tests/` | Assembler and trace tests, `tests/asm/` instruction tests, `tests/system/` programs on the real peripherals |
-| `docs/` | Requirements, architecture notes, trace format, bug log, instruction coverage |
+| `tests/` | Assembler and trace tests, `tests/asm/` instruction tests, `tests/system/` programs on the real peripherals, `tests/examples/` the example programs of the report, `tests/js/` page logic tests (Node) |
+| `docs/` | Requirements, architecture notes, trace format, bug log, instruction coverage, `demo_script.md`, `report_draft.md`, `report_data.md`, `quiz_prep.md`, `cross_review.md`, screenshots in `img/` |

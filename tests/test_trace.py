@@ -284,6 +284,15 @@ class EndConditionTests(TraceTestCase):
         self.assertEqual(t["header"]["instructions"], 500)
         self.assertEqual(t["header"]["snapshots_dropped"], 490)
 
+    def test_waveform_file_for_gtkwave(self):
+        vcd = os.path.join(self.dir.name, "wave.vcd")
+        self.run_program(FAST_START + "HALT", vcd_path=vcd)
+        with open(vcd) as f:
+            text = f.read()
+        self.assertIn("$enddefinitions", text)
+        for name in ("pos_base", "state", "estop_latch", "motor_en"):
+            self.assertIn(name, text)
+
     def test_missing_hex_file_is_reported(self):
         with self.assertRaises(simulate.SimulationError):
             simulate.run_simulation(os.path.join(self.dir.name, "nope.hex"),

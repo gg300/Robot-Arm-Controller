@@ -27,8 +27,9 @@ import toolchain  # noqa: E402
 
 BUILD = os.path.join(ROOT, "build")
 # (folder, testbench top, executable). tests/asm run on the bare processor with a fake peripheral,
-# tests/system run on the processor connected to the real arm peripherals.
-SUITES = [("asm", "run_program"), ("system", "run_system")]
+# tests/examples are the example programs of the report, tests/system run on the processor connected to
+# the real arm peripherals.
+SUITES = [("asm", "run_program"), ("examples", "run_program"), ("system", "run_system")]
 
 
 def sim_exe(top):

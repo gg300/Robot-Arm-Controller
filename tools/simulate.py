@@ -40,7 +40,7 @@ def write_events(path, events):
 
 
 def run_simulation(hex_path, trace_path, events=None, name="program", max_cycles=200000,
-                   max_snap=None, timeout=60):
+                   max_snap=None, timeout=60, vcd_path=None):
     """Run main_tb on hex_path. Returns the trace as a dictionary (also written to trace_path)."""
     if not os.path.isfile(hex_path):
         raise SimulationError("program file not found: %s" % hex_path)
@@ -54,6 +54,8 @@ def run_simulation(hex_path, trace_path, events=None, name="program", max_cycles
            "+MAXCYCLES=%d" % max_cycles]
     if max_snap is not None:
         cmd.append("+MAXSNAP=%d" % max_snap)
+    if vcd_path:
+        cmd.append("+VCD=" + vcd_path)
     if events:
         events_path = os.path.splitext(trace_path)[0] + ".events"
         write_events(events_path, events)

@@ -2,7 +2,7 @@
 // Main testbench: runs a program on the complete robot system and writes a JSON trace.
 //
 //   vvp main_tb.vvp +HEX=prog.hex [+EVENTS=events.txt] [+TRACE=trace.json] [+NAME=prog]
-//                   [+MAXCYCLES=200000] [+MAXSNAP=20000]
+//                   [+MAXCYCLES=200000] [+MAXSNAP=20000] [+VCD=wave.vcd]
 //
 // What it does
 //   1. loads the program (hex file) into memory
@@ -56,7 +56,7 @@ module main_tb;
     always #5 clk = ~clk;     // 10 ns clock period
 
     // ------------------------------------------------------------------ settings
-    reg [8*256-1:0] hexfile, eventfile, tracefile, progname;
+    reg [8*256-1:0] hexfile, eventfile, tracefile, progname, vcdfile;
     integer max_cycles, max_snap;
 
     // ------------------------------------------------------------------ input events
@@ -342,6 +342,12 @@ module main_tb;
         if (!$value$plusargs("MAXCYCLES=%d", max_cycles)) max_cycles = 200000;
         if (!$value$plusargs("MAXSNAP=%d", max_snap)) max_snap = MAXSNAP;
         if (max_snap > MAXSNAP) max_snap = MAXSNAP;
+
+        // ---- optional waveform file for GTKWave ----
+        if ($value$plusargs("VCD=%s", vcdfile)) begin
+            $dumpfile(vcdfile);
+            $dumpvars(0, dut);
+        end
 
         // ---- read the event file ----
         n_in = 0; in_idx = 0;

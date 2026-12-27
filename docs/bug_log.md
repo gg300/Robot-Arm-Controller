@@ -24,6 +24,8 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 18 | web/style.css | screenshot: a white strip under the page | The dark background was only set on `body`, which is shorter than the window | The background is set on `html` too |
 | 19 | tests/test_web.py (test) | two browser tests failed | Chrome's DOM dump writes `hidden=""` and keeps an extra `shake` class, which my patterns did not allow | Patterns changed to match the serialised DOM |
 | 20 | design | choosing the camera | Looking straight from the front, the arm points at the viewer when the base angle is 90 and the old home pose (90, 90, 90) looked like a stub | Home pose changed to (90, 30, 90), the view is slightly from above so depth shows |
+| 21 | tests/examples/expression.asm (test) | the first run of the new example | I counted 18 instructions by hand but the program has 19, so the expected cycle count (71) was wrong. The simulator was right: 19 instructions = 18 x 4 + 3 = 75 cycles | Expected value corrected after recounting, and the formula 4N - 1 checked against the trace's instruction count |
+| 22 | tests/examples/subroutine.asm (test) | the assembler | `RET` was used as the name of a variable, but it is the return instruction | Renamed to `RETADDR` |
 
 ## Mutation checks
 
