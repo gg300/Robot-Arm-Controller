@@ -214,6 +214,8 @@ The sign extend unit exists as its own module, but the control unit always selec
 | servo | tb/modules/tb_servo.v | 39 |
 | arm_peripherals | tb/modules/tb_arm_peripherals.v | 75 |
 | processor + peripherals (tests/system/*.asm) | tb/run_system.v | 3 programs |
+| main testbench and trace (tests/test_trace.py) | tb/main_tb.v | 19 tests |
+| firmware scenarios (tests/test_scenarios.py) | tb/main_tb.v + golden model | 32 tests |
 
 ## 9. Assembler syntax summary
 
@@ -231,3 +233,51 @@ LD X, TABLE + 1         instruction (mnemonics and X/Y are not case sensitive)
 - Instructions must be at addresses 0..255. Data words must be at 0..447. Anything else is an error ("program too large", "outside the data area").
 - Output: `.hex` (one 16-bit word per line, loaded by `$readmemh`), optional listing (`-l`) and address map (`-j`, used by the web inspector).
 - A test checks that the assembler opcode table equals the `OP_*` constants in `control_unit.v`.
+
+## 10. Firmware (firmware/arm.asm)
+
+### Data area layout
+
+| Address | Name | Content |
+|---------|------|---------|
+| 256 | LOOP_FLAG | 0 = stop after one pass, otherwise run the table again |
+| 257 | D_DIV | clock cycles per degree, written to TIMER_DIV (default 4) |
+| 258, 259 | HW_MIN, HW_MAX | hardware safe range, written to SAFE_MIN/SAFE_MAX (default 0, 180) |
+| 260, 261 | SW_MIN, SW_MAX | range checked by the firmware before every move (default 0, 180) |
+| 262 to 270 | V_PTR, V_ENTRY, V_DST, V_RET, V_CNT, V_TBL, V_T0, V_LIM, V_IDX | working variables |
+| 272 to 276 | HOME | home pose: base, shoulder, elbow, gripper, pause (default 90, 90, 90, 0, 0) |
+| 280 to 440 | TABLE | up to 32 entries of 5 words (base, shoulder, elbow, gripper, pause), then the end marker 0xFFFF |
+
+The server (tools/scenario.py) writes the scenario into these words before the run. The firmware code itself is never changed.
+
+### Program flow
+
+1. SETUP: set speed and hardware safe range, clear faults, enable motors.
+2. GOHOME (moves to HOME), then wait for the start button (level, so it must be pressed after the arm is home).
+3. For every table entry: `MOVE_TO`. At the end GOHOME. If LOOP_FLAG is set, run the table again, otherwise write the result to the testbench and HALT.
+4. Fault (result 1 from MOVE_TO): fault LED and buzzer on, motors off. Wait for the emergency stop button to be released, then for the start button as acknowledgement. Then clear the fault, enable the motors, GOHOME and run the table from the first entry.
+5. Rejected waypoint (result 2): same lights, no motion, the testbench is told "rejected". The firmware then waits in the fault state like case 4.
+
+### MOVE_TO subroutine (parameters on the stack)
+
+    caller:   MOVI entry_address ; PUSH ; CALL MOVE_TO ; POP     (A = result)
+    MOVE_TO:  POP return address, keep in memory  ->  POP entry address
+              check the 4 angles (CHKNEXT -> CHK) with the software range, unsigned compare
+              write the 4 targets (SEND, indirect store to the peripheral addresses)
+              wait until STATUS bit 0 (moving) is 0, watching the fault bits (mask 0x5E)
+              wait for the pause: pause x 16 clock cycles, using the TICK register
+              PUSH result ; PUSH return address ; RET
+
+Result codes: 0 done, 1 fault, 2 rejected. Other subroutines: SETUP, GOHOME, READW (read the next table word), CHKNEXT, CHK, SEND. There is no instruction that reads relative to SP, so this pop-the-return-address pattern is how a parameter is taken from the stack.
+
+### Decisions
+
+- The pause unit is 16 clock cycles (the TICK register counts clock cycles). A pause value up to 1000 is allowed.
+- After a fault the firmware always starts again from HOME and the first table entry, never in the middle of a move. The start button is the operator's acknowledgement.
+- All four angles of an entry are checked before any of its targets is written, so a rejected waypoint moves no joint.
+- Typical time per waypoint: about 1000 clock cycles of processor work for the safety check and for sending the targets, plus the real motion and the pause. This was measured in the scenario tests.
+- Simulation ports (ignored by the hardware): offset 62 result, offset 61 progress. The firmware reports 0 after every home move and n after waypoint n.
+
+## 11. Golden model and scenario tests
+
+`tests/golden_model.py` predicts, for a scenario, the order of finished moves (progress codes), the pose of the arm at each of them, the final pose, the final box position and the pick and place events. It models only the rules, not the processor. `tests/test_scenarios.py` compares the Verilog result with it. The runs with a hardware fault or an emergency stop are checked against stated behaviour instead (latch sequences, frozen arm, recovery order).

@@ -17,9 +17,11 @@
 //   code 2  emergency stop level    a0 = 0 released, 1 pressed
 //   code 3  place the box           a0 = base, a1 = shoulder, a2 = elbow angle of its position
 //
-// Simulation result port: a write to peripheral offset 62 (address 510) tells this testbench the
-// firmware is finished. Value 1 = completed, 2 = rejected (unsafe waypoint), 3 = fault.
-// The peripherals ignore this offset.
+// Simulation ports (the peripherals ignore these offsets):
+//   offset 62 (address 510)  result: the firmware is finished. 1 = completed, 2 = rejected (unsafe
+//                            waypoint), 3 = fault.
+//   offset 61 (address 509)  progress: the firmware reports a finished move (0 = home, n = waypoint n).
+//                            Every write is recorded in the trace as the signal "progress".
 //
 // Cycle numbers count clock cycles from the end of reset (cycle 0 = first cycle after reset).
 module main_tb;
@@ -81,6 +83,13 @@ module main_tb;
     reg [15:0] prev_sig [0:NSIG-1];
     reg        first_sample;
 
+    // All watched signals in one vector, so a cycle in which nothing changed is detected with
+    // a single comparison (looping over every signal in every cycle makes the simulation slow).
+    wire [136:0] sig_vec = {pos_base, pos_shoulder, pos_elbow, pos_grip,
+                            led_run, led_fault, buzzer, motor_en, limits, holding, estop_latched, moving,
+                            start_btn, estop_btn, box_carried, box_b, box_s, box_e, box_present};
+    reg  [136:0] prev_vec;
+
     function [15:0] sig_value(input integer i);
         case (i)
             0:  sig_value = pos_base;
@@ -133,6 +142,7 @@ module main_tb;
             19: sig_name = "box_shoulder";
             20: sig_name = "box_elbow";
             21: sig_name = "box_present";
+            22: sig_name = "progress";
             default: sig_name = "?";
         endcase
     endfunction
@@ -205,14 +215,22 @@ module main_tb;
         flags_str = {f[3] ? "Z" : "-", f[2] ? "N" : "-", f[1] ? "C" : "-", f[0] ? "V" : "-"};
     endfunction
 
-    // ------------------------------------------------------------------ simulation result port
+    // ------------------------------------------------------------------ simulation ports
     reg [15:0] sim_code;
+    integer cycle;
     always @(posedge clk) begin
         if (periph_we && periph_addr == 6'd62) sim_code <= periph_wdata;
+        // every progress write is an event, even if the value repeats
+        if (periph_we && periph_addr == 6'd61) begin
+            if (n_ev < MAXEV) begin
+                ev_cycle[n_ev] = cycle; ev_sig[n_ev] = 22; ev_val[n_ev] = periph_wdata;
+                n_ev = n_ev + 1;
+            end else ev_dropped = ev_dropped + 1;
+        end
     end
 
     // ------------------------------------------------------------------ main process
-    integer cycle, stop_countdown, fault_cycles, i, fd, r, c, t, p0, p1, p2;
+    integer stop_countdown, fault_cycles, i, fd, r, c, t, p0, p1, p2;
     reg [8*12-1:0] result_text;
     reg [8*24-1:0] text;
     reg done;
@@ -248,7 +266,7 @@ module main_tb;
             box_here = box_present && (box_carried || near);
 
             // ---- record changes of any arm signal ----
-            for (i = 0; i < NSIG; i = i + 1) begin
+            for (i = 0; i < NSIG && (first_sample || sig_vec !== prev_vec); i = i + 1) begin
                 if (first_sample || sig_value(i) !== prev_sig[i]) begin
                     // while the box is carried its position follows the arm; do not record that
                     if (!(box_carried && i >= 18 && i <= 20)) begin
@@ -260,6 +278,9 @@ module main_tb;
                     end
                 end
             end
+            // while the box is carried the box position bits keep changing but are not recorded,
+            // so remember the vector only when every recordable signal has been handled
+            prev_vec = sig_vec;
             first_sample = 0;
 
             // ---- record one snapshot per finished instruction ----

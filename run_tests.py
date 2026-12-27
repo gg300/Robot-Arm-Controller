@@ -8,7 +8,7 @@ Exit code 0 only if everything passed. Run it after every change.
 
 Steps
   1. Verilog module testbenches   tb/modules/tb_*.v     (each prints "<NAME> TEST: N passed, M failed")
-  2. Python unit tests            tests/test_assembler.py, tests/test_trace.py (full simulation runs)
+  2. Python unit tests            tests/test_assembler.py, test_trace.py, test_scenarios.py (full simulation runs)
   3. Assembly tests               tests/asm/*.asm (bare processor), tests/system/*.asm (with peripherals)
 """
 import glob
@@ -76,8 +76,8 @@ def main():
         lines.append(("%-28s" % name, "%d checks" % (passed + failed), ok))
         all_ok &= ok
 
-    print("== 2. Python unit tests (assembler, trace)")
-    for module_name in ("test_assembler", "test_trace"):
+    print("== 2. Python tests (assembler, trace, firmware scenarios)")
+    for module_name in ("test_assembler", "test_trace", "test_scenarios"):
         passed, failed = run_unittest_module(module_name)
         ok = failed == 0 and passed > 0
         lines.append(("%-28s" % (module_name + ".py"), "%d tests" % (passed + failed), ok))

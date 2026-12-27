@@ -34,7 +34,7 @@ Unused arguments are 0. The testbench applies an event in the middle of its cycl
 | `illegal` | the processor stopped on an undefined opcode |
 | `timeout` | the cycle limit was reached |
 
-The result port is peripheral offset 62 (address 510). The hardware ignores it. After the end condition the run continues for 8 cycles so that the last changes are recorded.
+The result port is peripheral offset 62 (address 510). The hardware ignores it. A second simulation port, offset 61 (address 509), is the **progress port**: the firmware writes 0 after reaching home and n after finishing waypoint n. Each write is recorded as an event with signal `progress` (also when the value repeats). After the end condition the run continues for 8 cycles so that the last changes are recorded.
 
 ## Trace file (output, JSON)
 
@@ -65,6 +65,7 @@ One entry each time a signal changes. All signals get an entry at cycle 0 with t
 | `start_btn`, `estop_btn` | the input buttons |
 | `box_present`, `box_carried` | box state |
 | `box_base`, `box_shoulder`, `box_elbow` | box position, only recorded while the box is not carried |
+| `progress` | written by the firmware when a move is finished: 0 = home, n = waypoint n |
 
 ### snapshots
 

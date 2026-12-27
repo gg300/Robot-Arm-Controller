@@ -12,8 +12,17 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 6 | docs (design) | Writing the peripheral tests | The requirement says the processor writes CONTROL, but the emergency stop must also be able to turn the motors off. A plain register would let the firmware re-enable them | MOTOR_EN is forced to 0 while the stop is active or latched, and clearing the fault and re-enabling the motors need two separate writes |
 | 7 | tools/simulate.py | test_trace `test_missing_hex_file_is_reported` failed | With a missing hex file the simulator only prints a warning and runs on an empty memory (all NOP), so the user would get a long, meaningless "timeout" trace | `run_simulation` checks that the program file exists and raises a clear error |
 | 8 | tests/test_trace.py (test) | the assembler rejected the test program | The constant name `DIV` is also the DIV instruction, so the assembler correctly refused it | Renamed the constant to `TIMER_DIV` |
+| 9 | firmware/arm.asm | the assembler's "address already used" error | `.space 11` for the variable block overlapped the HOME entry at word 272 (variables are 262..271, ten words) | `.space 10` |
+| 10 | firmware / scenario test | first full run: the firmware stayed at home | The test pressed start at cycle 200 while the arm was still homing (home takes about 1450 cycles). The firmware reads the start button as a level and only after homing | Documented: press start after the arm is home. Tests press at cycle 2000 |
+| 11 | tests/test_scenarios.py (test) | emergency stop test setup assertion "arm must be moving" | The test took the middle between two progress reports as "moving", but most of that time the processor is busy checking and sending angles and the arm stands still | The tests read the moving interval from the baseline trace |
+| 12 | tests/test_scenarios.py (test) | divider test | Comparing total run times hides the speed difference, because the base is already moving while the processor sends the other targets | The test measures the base travel time from the trace (79 steps x divider) |
+| 13 | tb/main_tb.v | scenario tests took 34 s | The testbench looped over 22 signals in every clock cycle | Compare one packed vector and loop only when it changed (100000 cycles: 6.8 s to 2.4 s) |
+| 14 | tools/scenario.py | test_too_many_waypoints did not raise | My formula allowed 33 entries, while the documented limit is 32 | The limit is fixed at 32 and asserted to fit in the data area |
 
 ## Mutation checks
+
+Day 5: the firmware's unsafe-angle result was changed to "safe". Six tests in SoftwareSafetyTests failed. Reverted.
+
 
 Day 4: the emergency stop path was changed to ignore the live button (latch only). `tb_arm_peripherals` reported 7 failures ("moving drops at once", "frozen at the next edge" and others). Reverted, all passing.
 
