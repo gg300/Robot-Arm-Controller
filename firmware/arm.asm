@@ -348,7 +348,7 @@ SEND:   CALL READW
         .space 10             ; working variables (262..271)
 
 .org 272
-        .word 90, 90, 90, 0, 0          ; HOME: base, shoulder, elbow, gripper, pause
+        .word 90, 30, 90, 0, 0          ; HOME: base, shoulder, elbow, gripper, pause
 
 .org 280
 ; Default pick and place sequence. The box sits at base 45, shoulder 100, elbow 60.

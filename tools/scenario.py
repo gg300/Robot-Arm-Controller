@@ -11,6 +11,7 @@ A scenario is a dictionary (JSON from the browser):
       "hw_range": [0, 180],               # hardware safe range written to the peripheral (optional)
       "sw_range": [0, 180],               # range the firmware checks before every move (optional)
       "box": {"base": 45, "shoulder": 100, "elbow": 60},     # where the box sits (optional)
+      "target": {"base": 135, "shoulder": 100, "elbow": 60}, # target zone, only used to judge the result (optional)
       "events": [ {"cycle": 2000, "type": "start"}, {"cycle": 5000, "type": "estop"},
                   {"cycle": 6000, "type": "release"} ],
       "max_cycles": 200000
@@ -47,8 +48,9 @@ MAX_EVENTS = 100
 MAX_CYCLES_LIMIT = 500000
 DEFAULT_START_PRESS = 200
 
-DEFAULT_HOME = {"base": 90, "shoulder": 90, "elbow": 90, "grip": 0}
+DEFAULT_HOME = {"base": 90, "shoulder": 30, "elbow": 90, "grip": 0}
 DEFAULT_BOX = {"base": 45, "shoulder": 100, "elbow": 60}
+DEFAULT_TARGET = {"base": 135, "shoulder": 100, "elbow": 60}      # where the box should end up
 DEFAULT_WAYPOINTS = [
     {"base": 45,  "shoulder": 60,  "elbow": 90, "grip": 0,  "pause": 5},
     {"base": 45,  "shoulder": 100, "elbow": 60, "grip": 0,  "pause": 5},
@@ -80,6 +82,7 @@ def default_scenario():
         "hw_range": [0, 180],
         "sw_range": [0, 180],
         "box": dict(DEFAULT_BOX),
+        "target": dict(DEFAULT_TARGET),
         "events": [{"cycle": 2000, "type": "start"}],
         "max_cycles": 100000,
     }
@@ -154,6 +157,16 @@ def validate(scenario):
         for key in ("base", "shoulder", "elbow"):
             out["box"][key] = get_int(box if isinstance(box, dict) else {}, key, "box %s" % key, 0, 180,
                                       DEFAULT_BOX[key])
+
+    # ---- target zone (not used by the simulation, the page compares the final box position with it) ----
+    target = scenario.get("target", d["target"])
+    if target is None:
+        out["target"] = None
+    else:
+        out["target"] = {}
+        for key in ("base", "shoulder", "elbow"):
+            out["target"][key] = get_int(target if isinstance(target, dict) else {}, key, "target %s" % key, 0, 180,
+                                         DEFAULT_TARGET[key])
 
     # ---- events ----
     events = scenario.get("events", d["events"])

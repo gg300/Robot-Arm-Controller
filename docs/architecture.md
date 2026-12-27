@@ -217,6 +217,8 @@ The sign extend unit exists as its own module, but the control unit always selec
 | main testbench and trace (tests/test_trace.py) | tb/main_tb.v | 19 tests |
 | firmware scenarios (tests/test_scenarios.py) | tb/main_tb.v + golden model | 32 tests |
 | Flask server (tests/test_server.py) | | 31 tests |
+| web page logic (tests/js, node) | | 25 tests |
+| web page with a real trace and in Chrome (tests/test_web.py) | | 11 tests |
 
 ## 9. Assembler syntax summary
 
@@ -246,7 +248,7 @@ LD X, TABLE + 1         instruction (mnemonics and X/Y are not case sensitive)
 | 258, 259 | HW_MIN, HW_MAX | hardware safe range, written to SAFE_MIN/SAFE_MAX (default 0, 180) |
 | 260, 261 | SW_MIN, SW_MAX | range checked by the firmware before every move (default 0, 180) |
 | 262 to 270 | V_PTR, V_ENTRY, V_DST, V_RET, V_CNT, V_TBL, V_T0, V_LIM, V_IDX | working variables |
-| 272 to 276 | HOME | home pose: base, shoulder, elbow, gripper, pause (default 90, 90, 90, 0, 0) |
+| 272 to 276 | HOME | home pose: base, shoulder, elbow, gripper, pause (default 90, 30, 90, 0, 0) |
 | 280 to 440 | TABLE | up to 32 entries of 5 words (base, shoulder, elbow, gripper, pause), then the end marker 0xFFFF |
 
 The server (tools/scenario.py) writes the scenario into these words before the run. The firmware code itself is never changed.
@@ -297,3 +299,48 @@ Steps of a run: validate the JSON (all problems at once) -> assemble the firmwar
 Errors are always `{"error": {"stage": ..., "messages": [...]}}`: 400 validation (angles, waypoint count, event times), 413 request larger than 256 KB, 500 assembler or simulator problem, 503 all simulation slots busy (2 at the same time), 504 simulation timeout. Unexpected exceptions return a generic 500 and the details only go to the server log. The server contains no arm logic. Compiling the testbench is protected by a lock and an atomic rename, so parallel requests cannot break each other.
 
 Test count: 31 tests in `tests/test_server.py` (needs Flask).
+
+## 13. Web page (web/)
+
+Plain HTML, CSS and JavaScript modules, no build step, no external resources (works offline). Dark theme, large text and strong colours for a projector.
+
+| File | Role |
+|------|------|
+| `js/main.js` | wires everything: run button, animation loop, playback buttons, summary, errors |
+| `js/api.js` | requests to the server, every failure turned into `{stage, messages}` |
+| `js/trace.js` | reads the trace: value of any signal at any cycle (binary search), processor state, progress reports |
+| `js/clock.js` | playback clock and the time scale |
+| `js/geometry.js` | how angles are drawn (projection of the arm), no decisions |
+| `js/scene.js` | the SVG scene: table, arm, gripper fingers, box, target zone, top view |
+| `js/editor.js`, `js/model.js` | waypoint table, button events, settings (data and HTML) |
+| `js/inspector.js` | registers, flags, executing instruction and highlighted firmware source |
+| `js/summary.js` | pass / fail text for the run |
+
+### Time scale
+
+Processor cycles are far too fast to watch. At speed 1x, **1 second on screen = 500 clock cycles** (5 microseconds of processor time with the 10 ns clock). The speed slider goes from 0.1x to 100x, the default is 2x, and the current scale is printed under the controls. The step buttons move one instruction forward or back, and the timeline can be dragged.
+
+### Where every shown value comes from
+
+- Joint angles, lights, buzzer, limit switches, object sensor: `events` of the trace at the current cycle.
+- Box: `box_carried` and `box_*` events. While the box is carried it is drawn at the gripper.
+- Processor inspector: the `snapshots` of the trace. Registers and flags are shown after the last finished instruction, "Executing" is the next snapshot. The source line is found with the address map the assembler wrote.
+- Waypoint row highlighting: the firmware's `progress` reports.
+- Run summary: `header` and `summary` of the trace. Pass means the run completed and the final box position is within 2 degrees of the target zone.
+- The only thing the page adds is visual smoothing: the drawn angle glides toward the traced angle.
+
+### The drawing
+
+The arm is seen from the front and slightly above. The base angle is the direction the arm points on the table (0 = right, 90 = toward the viewer, 180 = left). Shoulder is measured from straight up, elbow 90 means a straight forearm. A small top view in the corner shows the base angle, the box and the target zone. The target zone is part of the scenario (`target`) and is only used to draw it and to judge the result. The simulation does not use it.
+
+### Fault look
+
+While a fault light, the emergency stop latch or a limit switch is on in the trace: red glow around the scene, a blinking banner (EMERGENCY STOP, LIMIT SWITCH or FAULT), and one shake when the fault starts.
+
+### Demo shortcuts (URL parameters)
+
+`?autorun=1` runs the default scenario at once. `&t=6500` jumps to cycle 6500 and pauses. `&speed=3` sets the speed index. `&events=start:2000,estop:3800,release:5000` replaces the button events.
+
+### Tests
+
+`tests/js/web_logic.test.mjs` (25 tests, run with `node --test`), `tests/js/real_trace.check.mjs` (a real simulation trace read through the page logic and compared with the golden model), and `tests/test_web.py` (11 tests: file and id checks, no external resources, and a headless Chrome smoke test of the real page against the real server).

@@ -6,7 +6,8 @@ Everything is simulated with Icarus Verilog.
 ## Tools
 
 - Icarus Verilog 12 (`iverilog`, `vvp`), GTKWave (optional, for waveforms)
-- Python 3.10+ and Flask (later, for the web server)
+- Python 3.10+ and Flask (the web server)
+- Optional, for the web page tests: Node.js 20+ and Google Chrome or Chromium
 
 On Ubuntu: `sudo apt install iverilog gtkwave python3-venv`, then `pip install flask` in a virtual environment.
 The test scripts also look for `iverilog` and `vvp` in `~/.local/bin`.
@@ -37,6 +38,6 @@ Prints a one-page summary and writes `docs/instruction_coverage.md`. Exit code 0
 | `tools/` | Assembler, `simulate.py` (runs a simulation and returns the trace), `scenario.py` (validates a scenario and builds the memory image) |
 | `firmware/` | `arm.asm`, the robot arm firmware |
 | `server/` | Flask server (`app.py`) |
-| `web/` | The web page |
+| `web/` | The web page: `index.html`, `style.css`, `js/` (plain ES modules, no build step) |
 | `tests/` | Assembler and trace tests, `tests/asm/` instruction tests, `tests/system/` programs on the real peripherals |
 | `docs/` | Requirements, architecture notes, trace format, bug log, instruction coverage |

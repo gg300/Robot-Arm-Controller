@@ -9,7 +9,7 @@ Exit code 0 only if everything passed. Run it after every change.
 Steps
   1. Verilog module testbenches   tb/modules/tb_*.v     (each prints "<NAME> TEST: N passed, M failed")
   2. Python unit tests            tests/test_assembler.py, test_trace.py, test_scenarios.py (full simulation runs)
-  2b. Flask server tests          tests/test_server.py (needs Flask, found automatically)
+  2b. Flask server, web page      tests/test_server.py, tests/test_web.py (need Flask; the page tests also use node and Chrome)
   3. Assembly tests               tests/asm/*.asm (bare processor), tests/system/*.asm (with peripherals)
 """
 import glob
@@ -78,12 +78,12 @@ def flask_python():
     return None
 
 
-def run_server_tests():
-    """Run tests/test_server.py with a python that has flask. Returns (passed, failed, note)."""
+def run_flask_tests(filename):
+    """Run a test file that needs flask with a python that has it. Returns (passed, failed, note)."""
     py = flask_python()
     if py is None:
         return 0, 1, "Flask is not installed (pip install -r requirements.txt)"
-    r = subprocess.run([py, os.path.join(ROOT, "tests", "test_server.py")], capture_output=True, text=True)
+    r = subprocess.run([py, os.path.join(ROOT, "tests", filename)], capture_output=True, text=True)
     m = re.search(r"Ran (\d+) tests", r.stderr)
     total = int(m.group(1)) if m else 0
     ok = r.returncode == 0 and total > 0
@@ -110,11 +110,12 @@ def main():
         lines.append(("%-28s" % (module_name + ".py"), "%d tests" % (passed + failed), ok))
         all_ok &= ok
 
-    print("== 2b. Flask server tests")
-    passed, failed, note = run_server_tests()
-    ok = failed == 0 and passed > 0
-    lines.append(("%-28s" % "test_server.py", "%d tests %s" % (passed + failed, note), ok))
-    all_ok &= ok
+    print("== 2b. Flask server and web page tests")
+    for filename in ("test_server.py", "test_web.py"):
+        passed, failed, note = run_flask_tests(filename)
+        ok = failed == 0 and passed > 0
+        lines.append(("%-28s" % filename, "%d tests %s" % (passed + failed, note), ok))
+        all_ok &= ok
 
     print("== 3. Instruction tests (assembly programs on the processor)")
     results, coverage = asmtests.run_all(verbose=True)

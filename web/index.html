@@ -1,5 +1,135 @@
 <!DOCTYPE html>
 <html lang="en">
-<head><meta charset="utf-8"><title>Robot Arm Controller</title></head>
-<body><h1>Robot Arm Controller</h1><p>The web page is built in the next step. The server API already works.</p></body>
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Robot Arm Controller</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="title">
+      <h1>Robot Arm Controller</h1>
+      <p>Custom 16-bit processor in Verilog. Everything you see comes from the simulation trace.</p>
+    </div>
+    <div class="top-actions">
+      <span id="dirty" class="chip warn" hidden>Scenario changed: run again</span>
+      <button id="runBtn" class="btn primary big">Run simulation</button>
+    </div>
+  </header>
+
+  <div id="errorBox" class="error-box" hidden role="alert">
+    <strong id="errorTitle"></strong>
+    <ul id="errorList"></ul>
+  </div>
+
+  <main class="layout">
+    <!-- ================= left column: scene, playback, lights, summary ================= -->
+    <section class="column">
+      <div id="sceneWrap" class="card scene-card">
+        <svg id="scene" viewBox="0 0 1000 620" role="img" aria-label="Robot arm"></svg>
+        <div id="faultBanner" class="fault-banner" hidden>FAULT</div>
+        <div id="sceneEmpty" class="scene-empty">Press <b>Run simulation</b> to start</div>
+      </div>
+
+      <div class="card playback">
+        <div class="buttons">
+          <button id="restartBtn" class="btn" title="Back to cycle 0">⏮ Restart</button>
+          <button id="stepBackBtn" class="btn" title="Back one instruction">◀ Step</button>
+          <button id="playBtn" class="btn primary" title="Play / pause">▶ Play</button>
+          <button id="stepBtn" class="btn" title="Forward one instruction">Step ▶</button>
+        </div>
+        <input id="timeline" type="range" min="0" max="1" value="0" step="1" aria-label="Timeline">
+        <div class="time-row">
+          <span id="timeText">cycle 0 / 0</span>
+          <label class="speed">Speed
+            <input id="speed" type="range" min="0" max="8" value="4" step="1">
+            <b id="speedText">2×</b>
+          </label>
+        </div>
+        <div id="scaleText" class="scale"></div>
+      </div>
+
+      <div class="card">
+        <h2>Status lights</h2>
+        <div id="lights" class="lights"></div>
+      </div>
+
+      <div class="card">
+        <h2>Run summary</h2>
+        <div id="summary" class="summary muted">No run yet.</div>
+      </div>
+    </section>
+
+    <!-- ================= right column: editor, events, inspector ================= -->
+    <section class="column">
+      <div class="card">
+        <div class="card-head">
+          <h2>Waypoints</h2>
+          <div>
+            <button id="addWp" class="btn small">+ Add</button>
+            <button id="resetBtn" class="btn small">Reset to default</button>
+          </div>
+        </div>
+        <table class="wp-table">
+          <thead>
+            <tr><th>#</th><th>Base</th><th>Shoulder</th><th>Elbow</th><th>Grip</th><th>Pause</th><th></th></tr>
+          </thead>
+          <tbody id="wpBody"></tbody>
+        </table>
+        <p class="hint">Angles 0 to 180. A red value is outside the firmware's safe range, so the firmware will refuse that waypoint. Grip 0 = open, 60 = closed. Pause unit = 16 clock cycles.</p>
+        <details>
+          <summary>Settings</summary>
+          <div class="settings" id="settings">
+            <label>Loop after the last waypoint <input id="setLoop" type="checkbox"></label>
+            <label>Cycles per degree <input id="setDiv" type="number" min="1" max="1000"></label>
+            <label>Firmware safe range <span><input id="setSwMin" type="number"> to <input id="setSwMax" type="number"></span></label>
+            <label>Hardware limit range <span><input id="setHwMin" type="number"> to <input id="setHwMax" type="number"></span></label>
+            <label>Box position (base, shoulder, elbow)
+              <span><input id="boxBase" type="number"> <input id="boxShoulder" type="number"> <input id="boxElbow" type="number"></span></label>
+            <label>Target zone (base, shoulder, elbow)
+              <span><input id="tgtBase" type="number"> <input id="tgtShoulder" type="number"> <input id="tgtElbow" type="number"></span></label>
+            <label>Longest run (cycles) <input id="setMax" type="number" min="1000" max="500000" step="1000"></label>
+          </div>
+        </details>
+      </div>
+
+      <div class="card">
+        <h2>Buttons and events</h2>
+        <div class="buttons">
+          <button id="evStart" class="btn good">Start</button>
+          <button id="evEstop" class="btn danger">Emergency stop</button>
+          <button id="evRelease" class="btn">Release</button>
+        </div>
+        <p class="hint">Each press is recorded at the current playback time (<b id="nowCycle">cycle 0</b>) and sent with the next run. Press Start only after the arm has reached home (about cycle 1500).</p>
+        <table class="ev-table">
+          <tbody id="evBody"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Processor inspector</h2>
+        <div class="inspector">
+          <div class="regs">
+            <div class="reg"><span>PC</span><b id="rPC">-</b></div>
+            <div class="reg"><span>A</span><b id="rA">-</b></div>
+            <div class="reg"><span>X</span><b id="rX">-</b></div>
+            <div class="reg"><span>Y</span><b id="rY">-</b></div>
+            <div class="reg"><span>SP</span><b id="rSP">-</b></div>
+            <div class="reg flags"><span>Flags</span>
+              <b><i id="fZ">Z</i><i id="fN">N</i><i id="fC">C</i><i id="fV">V</i></b></div>
+          </div>
+          <div class="instr">
+            <div><span class="label">Executing</span> <code id="curInstr">-</code></div>
+            <div><span class="label">Last finished</span> <code id="lastInstr">-</code></div>
+          </div>
+          <div id="source" class="source" aria-label="Firmware source"></div>
+          <div id="snapNote" class="hint" hidden></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script type="module" src="js/main.js"></script>
+</body>
 </html>

@@ -16,7 +16,7 @@ sys.path.insert(0, os.path.join(ROOT, "tests"))
 import scenario as sc          # noqa: E402
 import golden_model            # noqa: E402
 
-HOME = (90, 90, 90, 0)
+HOME = (90, 30, 90, 0)
 
 
 def wp(base, shoulder, elbow, grip, pause=0):
@@ -381,6 +381,12 @@ class ValidationTests(unittest.TestCase):
         problems = self.problems(waypoints=[wp(1000, 0, 0, 0), wp(0, 2000, 0, 0)], motion_div=0)
         self.assertGreaterEqual(len(problems), 3)
 
+    def test_target_zone(self):
+        self.assertTrue(any("target base" in p for p in self.problems(target={"base": 500, "shoulder": 1, "elbow": 1})))
+        clean = sc.validate({"target": None})
+        self.assertIsNone(clean["target"])
+        self.assertEqual(sc.validate({})["target"], {"base": 135, "shoulder": 100, "elbow": 60})
+
     def test_max_cycles_limit(self):
         self.assertTrue(any("max_cycles" in p for p in self.problems(max_cycles=10 ** 7)))
 
@@ -395,7 +401,7 @@ class ValidationTests(unittest.TestCase):
         self.assertEqual(rows(291, 3), [0, 0, 0])                       # default entries erased
         self.assertEqual(words[447], 0)
         self.assertEqual(rows(256, 6), [1, 7, 1, 170, 2, 160])          # loop, div, hw range, sw range
-        self.assertEqual(rows(272, 5), [90, 90, 90, 0, 0])              # home
+        self.assertEqual(rows(272, 5), [90, 30, 90, 0, 0])              # home
         self.assertNotIn(0xFFFF, rows(280, 10))                         # no marker inside the table
 
 

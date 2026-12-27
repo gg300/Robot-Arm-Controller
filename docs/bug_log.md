@@ -20,8 +20,14 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 14 | tools/scenario.py | test_too_many_waypoints did not raise | My formula allowed 33 entries, while the documented limit is 32 | The limit is fixed at 32 and asserted to fit in the data area |
 | 15 | server/app.py | test_server `test_wrong_method` | The catch-all route for static files matched `GET /api/run` first, so the answer was 404 instead of 405 | The static route answers 405 for the POST-only address |
 | 16 | tools/toolchain.py | design review before the server | Two requests could compile the testbench at the same moment and one simulation could load a half-written file | Compile under a lock into a temporary name, then rename |
+| 17 | web/js/inspector.js | screenshot: the source listing showed the top of the file, not the executing line | The "at most 8 scrolls per second" throttle started at time 0, so the first scroll (right after a jump in time) was skipped | The first scroll after a jump is always done |
+| 18 | web/style.css | screenshot: a white strip under the page | The dark background was only set on `body`, which is shorter than the window | The background is set on `html` too |
+| 19 | tests/test_web.py (test) | two browser tests failed | Chrome's DOM dump writes `hidden=""` and keeps an extra `shake` class, which my patterns did not allow | Patterns changed to match the serialised DOM |
+| 20 | design | choosing the camera | Looking straight from the front, the arm points at the viewer when the base angle is 90 and the old home pose (90, 90, 90) looked like a stub | Home pose changed to (90, 30, 90), the view is slightly from above so depth shows |
 
 ## Mutation checks
+
+Day 6: the trace lookup in the page (`lastAtOrBefore`) was changed from `<=` to `<`. Four tests failed (Node unit tests and the three real-trace checks). Reverted.
 
 Day 5: the firmware's unsafe-angle result was changed to "safe". Six tests in SoftwareSafetyTests failed. Reverted.
 
