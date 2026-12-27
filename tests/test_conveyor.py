@@ -71,7 +71,7 @@ class ConveyorCase(unittest.TestCase):
     @classmethod
     def signature(cls, trace, cycle):
         """everything that is visible at a cycle, with the slot order removed. A box on the left belt is
-        rounded to units of 2, because a round (10988 cycles) is not a multiple of the left belt step (16 cycles),
+        rounded to units of 2, because a round (10572 cycles) is not a multiple of the left belt step (16 cycles),
         so that belt may be one unit (one pixel) apart from one round to the next."""
         pose = tuple(cls.value_at(trace, n, cycle) for n in ("base", "shoulder", "elbow", "grip"))
         lights = tuple(cls.value_at(trace, n, cycle) for n in ("led_run", "led_fault", "buzzer", "motor_en", "holding"))
@@ -111,20 +111,20 @@ class DemoRunTests(ConveyorCase):
         self.assertEqual(self.transitions(self.base, FLOOR), [])
 
     def test_every_round_takes_the_same_time_within_the_timer_jitter(self):
-        """The servo timer runs freely (12 cycles per degree) and a round is not a multiple of 12, so the timer phase
-        differs from round to round. The firmware polls the status register, so a round may end up to one polling
-        step (32 cycles) earlier or later. Measured: rounds alternate between 10988 and 11020 cycles."""
+        """The servo timer runs freely (12 cycles per degree). If a round is not a multiple of 12 the timer phase
+        differs from round to round and the firmware, which polls the status register, may end a round up to one
+        polling step (32 cycles) earlier or later. With the park pose of the demo the rounds are 10572 cycles each."""
         z = self.zeros(self.base)
         self.assertGreaterEqual(len(z), 5)
         gaps = [b - a for a, b in zip(z[1:], z[2:])]
         self.assertLessEqual(max(gaps) - min(gaps), 40, gaps)
-        self.assertTrue(10950 <= min(gaps) and max(gaps) <= 11050, gaps)
+        self.assertTrue(10450 <= min(gaps) and max(gaps) <= 10700, gaps)
 
     def test_the_end_of_every_round_looks_the_same_so_the_page_can_repeat_one(self):
         z = self.zeros(self.base)
         for later in z[2:]:
             self.assertTrue(self.same_state(self.base, z[1], later), "state at cycle %d" % later)
-        # the right belt is exactly the same every round (10988 is a multiple of its 4 cycle step)
+        # the right belt is exactly the same every round (10572 is a multiple of its 4 cycle step)
         right = lambda c: sorted(x for x in self.slots_at(self.base, c) if x[0] == RIGHT)
         for later in z[2:]:
             self.assertEqual(right(later), right(z[1]))

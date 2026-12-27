@@ -12,6 +12,8 @@ Say: "On the right, a conveyor belt brings boxes. The robot arm takes the box at
 The arm is the only hardware of this system: a processor we designed in Verilog, and the arm's peripherals. The firmware that moves the arm
 is a loop of five waypoints in the processor's own assembly language. The boxes and the belts are only part of the simulated world around the robot."
 
+The picture is a real 3D scene: drag it to look around, scroll to zoom, double-click to reset. If the computer is slow, open **Details**, **Graphics**, and choose Low.
+
 Point at: the **box counter** (top left), the **signal tower** on the machine (red = fault, amber = buzzer, green = running), and the **time scale** in the bottom bar
 ("1 s = 1,000 clock cycles": the processor runs about 100,000 times slower than real life so that we can watch it).
 

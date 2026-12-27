@@ -61,9 +61,9 @@ The conveyors are part of the simulated world, not hardware. Servo speed 12 cloc
 | Item | Value |
 |---|---|
 | Waypoints in the loop | 5 |
-| Round length (min to max of 4 rounds) | 10988 to 11020 clock cycles |
-| Round length in time at 100 MHz | about 110 us |
-| Instructions per round | 2747 |
-| Arm moving during a round | 44 % |
-| Boxes taken / put on the left belt / dropped in 60000 cycles | 5 / 5 / 0 |
+| Round length (min to max of 4 rounds) | 10572 to 10572 clock cycles |
+| Round length in time at 100 MHz | about 106 us |
+| Instructions per round | 2643 |
+| Arm moving during a round | 42 % |
+| Boxes taken / put on the left belt / dropped in 60000 cycles | 6 / 5 / 0 |
 | Signal changes in a demo trace of 28,000 cycles | about 2,800 |

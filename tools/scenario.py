@@ -55,6 +55,7 @@ DEFAULT_BOX = {"base": 45, "shoulder": 100, "elbow": 60}
 DEFAULT_TARGET = {"base": 135, "shoulder": 100, "elbow": 60}      # where the box should end up
 CONVEYOR_PICK = {"base": 45, "shoulder": 100, "elbow": 60}        # end of the right belt
 CONVEYOR_PLACE = {"base": 135, "shoulder": 100, "elbow": 60}      # start of the left belt
+CONVEYOR_HOME = {"base": 90, "shoulder": 75, "elbow": 105, "grip": 0}   # park position of the conveyor demo
 DEFAULT_WAYPOINTS = [
     {"base": 45,  "shoulder": 60,  "elbow": 90, "grip": 0,  "pause": 5},
     {"base": 45,  "shoulder": 100, "elbow": 60, "grip": 0,  "pause": 5},
@@ -111,7 +112,7 @@ def demo_scenario():
         "name": "conveyor",
         "waypoints": [dict(w) for w in CONVEYOR_WAYPOINTS],
         "loop": True,
-        "home": dict(DEFAULT_HOME),
+        "home": dict(CONVEYOR_HOME),   # a low park position: the arm points toward the viewer without towering over the scene
         "motion_div": 12,
         "hw_range": [0, 180],
         "sw_range": [0, 180],

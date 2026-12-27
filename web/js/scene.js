@@ -6,8 +6,8 @@ import { SLOTS } from "./trace.js";
 
 const NS = "http://www.w3.org/2000/svg";
 
-// Conveyor numbers. They must be the same as in tb/main_tb.v (a test compares them).
-export const BELT = { D_PICK: 260, EXIT: 260, R_DIV: 4, L_DIV: 16, PITCH: 20 };
+import { BELT } from "./belt.js";
+export { BELT };
 
 function el(tag, attrs, parent) {
   const node = document.createElementNS(NS, tag);
@@ -42,6 +42,7 @@ const BOX_LIFT = GEOM.BOX_H / 2;                                // a box on a be
 export class Scene {
   constructor(svg) {
     this.svg = svg;
+    this.root = svg;
     this.shown = null;                       // the pose that is drawn (glides toward the traced pose)
     this.conveyor = null;                    // geometry of the belts when the scenario has them
     this.build();

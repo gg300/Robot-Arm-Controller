@@ -30,7 +30,9 @@ code, .source, .reg b { font-family: ui-monospace, "SF Mono", Menlo, Consolas, m
   background: radial-gradient(1200px 700px at 40% -10%, #1a2756 0%, var(--bg) 62%);
   transition: box-shadow 0.3s;
 }
-#scene { width: 100%; height: 100%; display: block; }
+.scene { width: 100%; height: 100%; display: block; }
+.scene svg { width: 100%; height: 100%; display: block; }
+.stage.full { padding-bottom: 0; }
 .stage.fault { box-shadow: inset 0 0 90px rgba(255, 84, 112, 0.55); animation: faultGlow 1s ease-in-out infinite alternate; }
 .stage.shake #scene { animation: shake 0.45s ease-in-out; }
 @keyframes faultGlow { from { box-shadow: inset 0 0 40px rgba(255, 84, 112, 0.3); } to { box-shadow: inset 0 0 110px rgba(255, 84, 112, 0.7); } }
@@ -47,7 +49,7 @@ code, .source, .reg b { font-family: ui-monospace, "SF Mono", Menlo, Consolas, m
 }
 .fault-banner[hidden], .scene-empty[hidden], .counter[hidden], .chip[hidden] { display: none; }
 .scene-empty {
-  position: absolute; inset: 0 0 78px; display: flex; align-items: center; justify-content: center;
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(10, 16, 32, 0.6); font-size: 1.5rem; color: var(--muted);
 }
 

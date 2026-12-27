@@ -38,7 +38,7 @@ class PageFilesTests(unittest.TestCase):
         self.assertIn('href="style.css"', html)
         self.assertTrue(os.path.exists(os.path.join(ROOT, "web", "style.css")))
         self.assertIn('src="js/main.js"', html)
-        # follow the imports from main.js
+        # follow the imports from main.js (also the one that is loaded only when WebGL works)
         pending, seen = ["main.js"], set()
         while pending:
             name = pending.pop()
@@ -48,8 +48,27 @@ class PageFilesTests(unittest.TestCase):
             path = os.path.join(ROOT, "web", "js", name)
             self.assertTrue(os.path.exists(path), name)
             with open(path) as f:
-                pending += re.findall(r'from "\./([\w.]+)"', f.read())
-        self.assertGreaterEqual(len(seen), 8)
+                text = f.read()
+            pending += re.findall(r'from "\./([\w.]+)"', text)
+            pending += re.findall(r'import\("\./([\w.]+)"\)', text)
+        self.assertGreaterEqual(len(seen), 12)
+        self.assertIn("scene3d.js", seen)
+
+    def test_the_import_map_points_to_files_that_exist(self):
+        """three.js is part of the project, so the page works without internet."""
+        with open(os.path.join(ROOT, "web", "index.html")) as f:
+            html = f.read()
+        imports = json.loads(re.search(r'<script type="importmap">(.*?)</script>', html, re.S).group(1))["imports"]
+        self.assertIn(html.index("importmap"), range(0, html.index('type="module"')), "the import map comes before the first module")
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "web", imports["three"])))
+        folder = os.path.join(ROOT, "web", imports["three/addons/"])
+        for name in ("Reflector.js", "RoundedBoxGeometry.js", "RoomEnvironment.js"):
+            self.assertTrue(os.path.exists(os.path.join(folder, name)), name)
+        self.assertTrue(os.path.exists(os.path.join(ROOT, "web", "vendor", "three", "LICENSE")))
+        # every file the 3D scene imports through the bare name "three/addons/..." exists
+        with open(os.path.join(ROOT, "web", "js", "scene3d.js")) as f:
+            for name in re.findall(r'from "three/addons/([\w.]+)"', f.read()):
+                self.assertTrue(os.path.exists(os.path.join(folder, name)), name)
 
     def test_every_element_id_used_by_the_script_exists_in_the_page(self):
         with open(os.path.join(ROOT, "web", "index.html")) as f:
@@ -121,6 +140,9 @@ class NodeTests(unittest.TestCase):
         self.check_real_trace(s, "fail")
 
 
+GL_FLAGS = ["--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--ignore-gpu-blocklist"]   # software WebGL
+
+
 class ServerThread:
     """Runs the Flask app on a free port in a background thread (for the browser test)."""
 
@@ -149,17 +171,21 @@ class BrowserSmokeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.__exit__()
 
-    def dom(self, query, budget=12000):
+    def dom(self, query, budget=12000, flags=("--disable-gpu",)):
         url = "http://127.0.0.1:%d/?%s" % (self.server.port, query)
         profile = tempfile.mkdtemp()
         try:
-            r = subprocess.run([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + profile,
+            r = subprocess.run([CHROME, "--headless=new", "--no-sandbox", *flags, "--user-data-dir=" + profile,
                                 "--window-size=1700,1000", "--virtual-time-budget=%d" % budget, "--dump-dom", url],
-                               capture_output=True, text=True, timeout=180)
+                               capture_output=True, text=True, timeout=240)
         finally:
             shutil.rmtree(profile, ignore_errors=True)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         return r.stdout
+
+    def dom_gl(self, query, budget=25000):
+        """The same, with software WebGL switched on (the default headless Chrome has no WebGL)."""
+        return self.dom(query, budget, flags=GL_FLAGS)
 
     def test_the_page_starts_by_itself_and_shows_only_the_simulation(self):
         dom = self.dom("t=16200")
@@ -217,8 +243,12 @@ class BrowserSmokeTests(unittest.TestCase):
 
     def test_release_and_restart_recovers_and_the_loop_goes_on(self):
         dom = self.dom("t=9500&events=start:2600,estop:8800&autopress=btnRelease&speed=8", budget=40000)
-        self.assertRegex(dom, r'<td class="evtype release">Release</td><td><input type="number" step="1" value="9700">')
-        self.assertRegex(dom, r'<td class="evtype start">Start</td><td><input type="number" step="1" value="10500">')
+        # the release is added at the playback cycle + 200, the start press 800 cycles after it. (The cycle is where
+        # the fault trace ends if that is before 9500, so only the relation between the two events is fixed.)
+        release = int(re.search(r'<td class="evtype release">Release</td><td><input type="number" step="1" value="(\d+)">', dom).group(1))
+        start = int(re.search(r'<td class="evtype start">Start</td><td><input type="number" step="1" value="(\d+)">[^S]*?<td class="evtype start">Start</td><td><input type="number" step="1" value="(\d+)">', dom, re.S).group(2))
+        self.assertGreaterEqual(release, 9000)
+        self.assertEqual(start - release, 800)
         self.assertIn("dropped on the floor", dom, "the box that was in the gripper fell when the recovery opened the gripper")
         self.assertIn('id="loopChip" class="chip"', dom, "after the recovery the rounds are repeated again")
 
@@ -240,6 +270,120 @@ class BrowserSmokeTests(unittest.TestCase):
         self.assertIn("Pick and place succeeded", dom)
         self.assertIn('class="light green on" id="light-holding"', dom)      # the box is held at cycle 6500
         self.assertNotIn('id="counter" class="counter">', dom)               # no conveyor counter in the table demo
+
+
+@unittest.skipUnless(CHROME, "Chrome is not installed")
+class Scene3DTests(unittest.TestCase):
+    """The 3D scene in a real browser with software WebGL, and the fallback when there is no WebGL."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.server = ServerThread().__enter__()
+        cls.gl = cls.has_webgl()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.server.__exit__()
+
+    @classmethod
+    def chrome(cls, args, flags):
+        profile = tempfile.mkdtemp()
+        try:
+            return subprocess.run([CHROME, "--headless=new", "--no-sandbox", *flags, "--user-data-dir=" + profile,
+                                   "--window-size=1600,900", "--virtual-time-budget=25000", *args],
+                                  capture_output=True, text=True, timeout=240)
+        finally:
+            shutil.rmtree(profile, ignore_errors=True)
+
+    @classmethod
+    def has_webgl(cls):
+        page = os.path.join(tempfile.mkdtemp(), "gl.html")
+        with open(page, "w") as f:
+            f.write("<title></title><script>document.title = document.createElement('canvas').getContext('webgl2') ? 'yes' : 'no'</script>")
+        r = cls.chrome(["--dump-dom", "file://" + page], GL_FLAGS)
+        return "<title>yes</title>" in r.stdout
+
+    def url(self, query):
+        return "http://127.0.0.1:%d/?%s" % (self.server.port, query)
+
+    def dom(self, query, flags=GL_FLAGS, wait_for_frame=True):
+        """Software WebGL needs a few seconds to compile the shaders. If the page is read before the first frame
+        is drawn there are no frame statistics yet: then read it again (at most three times)."""
+        for _attempt in range(3):
+            r = self.chrome(["--dump-dom", self.url(query)], flags)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            if not wait_for_frame or 'data-draws="' in r.stdout:
+                break
+        return r.stdout
+
+    def stat(self, dom, name):
+        return int(re.search(r'data-%s="(\d+)"' % name, dom).group(1))
+
+    def test_the_3d_scene_is_used_and_stays_cheap(self):
+        if not self.gl:
+            self.skipTest("this Chrome has no software WebGL")
+        dom = self.dom("t=16200&quality=high")
+        self.assertIn('data-renderer="webgl"', dom)
+        self.assertNotIn("data-render-error", dom)
+        draws, triangles = self.stat(dom, "draws"), self.stat(dom, "triangles")
+        # a whole frame: shadow map, mirror pass, main pass, grading pass. Instancing keeps the number of draw calls low.
+        self.assertTrue(60 <= draws <= 600, draws)
+        self.assertTrue(30000 <= triangles <= 400000, triangles)
+        self.assertRegex(dom, r'<section id="gfxRow">')                      # the graphics settings are available
+        self.assertIn("triangles", re.search(r'id="gfxInfo"[^>]*>([^<]*)<', dom).group(1))
+
+    def test_lower_quality_does_less_work(self):
+        if not self.gl:
+            self.skipTest("this Chrome has no software WebGL")
+        high = self.dom("t=16200&quality=high")
+        low = self.dom("t=16200&quality=low")
+        self.assertIn('data-quality="low"', low)
+        self.assertLess(self.stat(low, "triangles"), self.stat(high, "triangles") * 0.6, "no mirror pass and no shadows")
+        self.assertLess(self.stat(low, "draws"), self.stat(high, "draws") * 0.6)
+
+    def test_the_picture_is_a_real_3d_scene(self):
+        """Take a screenshot and look at the pixels: the orange arm must be there, the floor must show a reflection."""
+        if not self.gl:
+            self.skipTest("this Chrome has no software WebGL")
+        from png_util import read_png, count_pixels
+        orange = lambda r, g, b: r > 190 and 60 < g < 140 and b < 60
+        shots = {}
+        for q in ("high", "low"):
+            for _attempt in range(3):                        # software WebGL may need a moment to draw the first frame
+                path = os.path.join(tempfile.mkdtemp(), q + ".png")
+                r = self.chrome(["--screenshot=" + path, self.url("t=16200&quality=" + q)], GL_FLAGS)
+                self.assertEqual(r.returncode, 0, r.stderr[-300:])
+                shots[q] = read_png(path)
+                if count_pixels(shots[q], orange) > 400:
+                    break
+        w, h, _c, rows = shots["high"]
+        self.assertGreater(count_pixels(shots["high"], orange), 400, "the orange arm is drawn")
+        # the picture is not flat: many different colours and a wide brightness range
+        sample = {rows[y][x * 4 // 4 * 1: x * 1 + 3] for y in range(0, h, 40) for x in range(0, w * (4 if _c == 4 else 3) - 4, 48)}
+        self.assertGreater(len(sample), 120)
+        # the reflection: below the plinth the floor shows the orange of the arm again (dimmer than the arm itself)
+        reflected = lambda r, g, b: r > 110 and r > g * 1.6 and r > b * 2.0
+        top = count_pixels((w, h // 2, _c, rows[: h // 2]), reflected)
+        bottom = count_pixels((w, h - h // 2, _c, rows[h // 2:]), reflected)
+        self.assertGreater(bottom, 40, "the arm is mirrored in the floor")
+        low_bottom = count_pixels((w, h - h // 2, shots["low"][2], shots["low"][3][h // 2:]), reflected)
+        self.assertLess(low_bottom, bottom, "the lowest quality has no mirror")
+        self.assertGreater(top, 0)
+
+    def test_without_webgl_the_page_falls_back_to_the_2d_scene(self):
+        dom = self.dom("t=16200", flags=["--disable-gpu"], wait_for_frame=False)
+        self.assertIn('data-renderer="svg"', dom)
+        self.assertIn("data-render-error", dom)
+        self.assertRegex(dom, r'<section id="gfxRow" hidden')                 # no graphics settings in the 2D scene
+        self.assertRegex(dom, r'<svg [^>]*viewBox="0 0 1000 620"')
+        self.assertRegex(dom, r'id="countNum">\d+<')                         # the simulation still runs
+
+    def test_the_2d_scene_can_be_chosen_on_purpose(self):
+        if not self.gl:
+            self.skipTest("this Chrome has no software WebGL")
+        dom = self.dom("t=16200&renderer=svg", wait_for_frame=False)
+        self.assertIn('data-renderer="svg"', dom)
+        self.assertNotIn("data-render-error", dom)
 
 
 if __name__ == "__main__":

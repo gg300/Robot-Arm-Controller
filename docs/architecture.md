@@ -305,10 +305,43 @@ Test count: 31 tests in `tests/test_server.py` (needs Flask).
 The default demo: boxes arrive on a conveyor belt on the right, the arm moves each one to a conveyor belt on the left, again and again. See `docs/hardware_overview.md` for what is hardware and what is not.
 
 - **No new hardware.** The conveyors are part of the simulated outside world in `tb/main_tb.v`, like the box of the table demo. There is no belt register and no sensor in `rtl/`, and the firmware is not changed: it already repeats its table when the loop flag is set. A test (`test_the_hardware_has_no_conveyor_registers`) fails if the words belt, conveyor or pickup appear in the hardware files.
-- **The loop.** Five waypoints (go to the box with the gripper open, close, lift and swing to the left, lower, open), the firmware loop flag on. One round takes 10,988 to 11,020 cycles (the servo timer runs freely, so rounds differ by up to 32 cycles).
-- **Servo speed.** 12 clock cycles per degree, so the arm moves for 44 % of the time (at 4 cycles per degree: 23 %).
+- **The loop.** Five waypoints (go to the box with the gripper open, close, lift and swing to the left, lower, open), the firmware loop flag on. One round takes 10,572 cycles. (With other parking poses the servo timer runs freely against the round and rounds can differ by up to 32 cycles, the tests allow for that.)
+- **Servo speed and park pose.** 12 clock cycles per degree, so the arm moves for about 42 % of the time (at 4 cycles per degree: 23 %). The demo parks the arm at base 90, shoulder 75, elbow 105 (a low pose, `CONVEYOR_HOME` in `tools/scenario.py`); the table demo keeps 90, 30, 90.
 - **Simulating for ever.** The server stays stateless, so a run is always a finite trace of 28,000 cycles (three round ends, 2,800 signal changes, 1.2 s to simulate). Every round after the first starts and ends in the same state, because the right belt supplies a new box in much less time than a round. The page therefore repeats one complete round of the real trace. A test checks that the state at the end of every round equals the state at the end of the previous one (the left belt may differ by one unit, which is one pixel). The repeat is only used when the run ends at its cycle limit, after the last button event (and after an emergency stop and recovery, when three round ends follow). This is a replay, not a live stream, and the page says so (the loop chip and a note in the details).
 - **Emergency stop in the demo.** The button pauses the playback at the current cycle, adds the stop at that cycle, runs the simulation again and continues at the same cycle. A run is deterministic, so everything before the stop is unchanged and the arm freezes at that moment. The firmware shows the fault, then the button turns into "Release and restart", which adds the release and a start press, and the loop continues. A box in the gripper at the stop is dropped when the recovery opens the gripper away from the left belt, and stays on the floor.
+
+## 15. The 3D scene (web/js/scene3d.js)
+
+The picture is a real 3D scene drawn with three.js (WebGL 2). three.js is copied into `web/vendor/three/` (MIT license), so the page works without internet and needs no build step. If WebGL 2 is not available, or `?renderer=svg` is in the address, the page draws the 2D scene (`scene.js`) instead, and the simulation, the box counter, the emergency stop and everything else work the same.
+
+| Technique | How it is done | Cost control |
+|---|---|---|
+| **Procedural PBR textures** | `procedural.js` makes albedo, normal, roughness and metalness maps from tileable noise at start-up: scuffed orange paint, brushed metal, rubber tread, cardboard, polished concrete, hazard stripes. No image files. Roughness and metalness share one texture (glTF "ORM" packing) | 256 x 256 pixels, six materials, generated in about 100 ms |
+| **Instancing** | `InstancedMesh` for bolts, rivets, cooling fins, belt legs and cross bars, finger teeth, spacers, and for all boxes (body, tape and label are three instanced meshes for eight boxes) | one draw call per group |
+| **Planar reflection** | three.js `Reflector`: the scene is rendered a second time from a camera mirrored in the floor, into a small texture (half the screen size at "high", a third at "medium"). The floor is that mirror under a semi-transparent glossy concrete layer, so the reflection is dimmed and uneven like a real floor | shadow map is rendered once per frame and reused by the mirror pass. Off at "low" |
+| **Colour grading** | The scene is rendered into a half-float texture and one full-screen pass applies filmic (ACES) tone mapping, lift / gamma / gain, saturation, split toning (cool shadows, warm highlights), contrast, vignette and a little film grain. During a fault the grade turns red | one pass |
+| **Lighting** | Environment from a procedural studio (`RoomEnvironment`), one key light with a soft shadow, a cool rim light, a hemisphere fill, a red point light that is only on during a fault | 3 lights, 1 shadow map |
+
+The arm is built from parts: a plinth with hazard stripe and anchor bolts, a lathe-turned pedestal, a turntable with the shoulder housing, a shoulder hub with bolted caps and a side motor with fins, a tapered upper arm made of two extruded plates with holes and spacers, an elbow hub, a forearm with a cable, a wrist, and a gas strut whose length is recomputed every frame. Link lengths and angles are the same as in the 2D drawing (`arm3d.js` uses `planePoints()` of `geometry.js`; a test checks that the link lengths stay constant for every pose). The gripper is a tool that hangs upright from the wrist and stays lined up with the belts, like a robot with a compensating wrist, so the fingers always close on the sides of the box. Its tip is the FK tip of the arm.
+
+Everything shown still comes from the trace: joint angles, boxes (`cv<i>_state`, `cv<i>_pos`), lights. The scene only adds the glide of the angles, the belt texture movement (belts run at a constant speed, so the offset is `cycles / 4 / 20`) and the box yaw.
+
+### Working on an integrated GPU
+
+- **Adaptive quality** (`quality.js`): three levels. High: full render scale, mirror at half size, 1024 shadow map, 4x MSAA. Medium: 85 % scale, mirror at a third, 512 shadow map, no MSAA. Low: 70 % scale, no mirror, no shadows. The page averages the time between drawn frames over 45 frames. Slower than 30 ms (below about 33 frames per second): one level down. Faster than 14 ms for 45 frames: one level up. It never goes back above a level that was too slow (no flapping), ignores hidden-tab frames, and waits 90 frames after every change. It starts at medium. The user can fix a level in Details, Graphics, or with `?quality=low|medium|high`.
+- **No work when nothing changes**: while the playback is paused the scene is not drawn at all.
+- **Half-float render target** only when the GPU supports it, otherwise 8 bit.
+- **Pixel ratio** is limited to 1.5.
+- Measured with the demo (`data-draws` and `data-triangles` on the scene element): high level 235 draw calls and 103,680 triangles per frame (all passes: shadow, mirror, scene, grading), low level 86 draw calls and 36,274 triangles.
+- **Not measured: real integrated GPUs.** The development machine only had software WebGL, so frame rates on a real integrated GPU are not measured. The design (counts above, adaptive quality) is meant to keep it playable. If the picture is slow on the presentation computer, choose Low in Details, or check that the browser uses the GPU (not "software rendering").
+
+### Looking around
+
+Drag to turn the view (limited), scroll to zoom, double-click to reset.
+
+### Tests
+
+`tests/js/graphics.test.mjs` (29 tests, no GPU needed): texture recipes (range, determinism, tiling, normal vectors, what each material should look like), the quality controller (steps down, steps up, never flaps, ignores odd frames), the 3D kinematics (same link lengths, directions, belt layout equals the 2D ground points, a box at the stop is under the gripper tip). `tests/test_web.py` class `Scene3DTests` runs the real page in headless Chrome with software WebGL: the 3D scene is used, the draw call and triangle counts are in range, lower quality does less work, the screenshot contains the orange arm and its reflection in the floor (a small PNG reader looks at the pixels), the page falls back to the 2D scene without WebGL, and `?renderer=svg` forces it.
 
 ## 13. Web page (web/)
 

@@ -7,7 +7,7 @@ import * as api from "./api.js";
 import * as model from "./model.js";
 import { TraceView } from "./trace.js";
 import { Clock, scaleText, scaleShort, cyclesToMicroseconds } from "./clock.js";
-import { Scene } from "./scene.js";
+import { Scene } from "./scene.js";                       // the 2D drawing: used when WebGL is not available
 import { Inspector } from "./inspector.js";
 import { renderWaypoints, highlightWaypoints, renderEvents } from "./editor.js";
 import { describeRun } from "./summary.js";
@@ -24,8 +24,30 @@ const state = {
   dragging: false,
 };
 const clock = new Clock(0);
-const scene = new Scene($("scene"));
+let scene = null;                  // the 3D scene (WebGL) or, without WebGL, the 2D scene
 const inspector = new Inspector();
+
+// Try the 3D scene first. Without WebGL 2 (or if it fails) the page falls back to the 2D drawing.
+async function createScene() {
+  const container = $("scene");
+  if (params.get("renderer") !== "svg") {
+    try {
+      const module = await import("./scene3d.js");
+      if (module.webglSupported()) return new module.Scene3D(container, params.get("quality"));
+      container.dataset.renderError = "WebGL 2 is not available";
+    } catch (e) {
+      container.dataset.renderError = String((e && e.message) || e).slice(0, 300);
+      console.error(e);
+      container.innerHTML = "";
+    }
+  }
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 1000 620");
+  svg.setAttribute("preserveAspectRatio", "xMidYMid meet");
+  container.appendChild(svg);
+  container.dataset.renderer = "svg";
+  return new Scene(svg);
+}
 
 // ------------------------------------------------------------------ status lights (in the details drawer)
 const LIGHTS = [
@@ -284,13 +306,13 @@ let lastFault = false;
 let lastSlow = 0;
 
 function draw(dt, snap) {
-  if (!state.view) return;
+  if (!state.view || !scene) return;
   const view = state.view;
   const cycle = Math.floor(clock.cycle);
   const s = view.state(cycle);
 
   scene.update(s, dt, snap, clock.elapsed());
-  scene.svg.dataset.cycle = String(cycle);
+  $("scene").dataset.cycle = String(cycle);
 
   // box counter: counts across the repeats too
   if (view.hasConveyor) {
@@ -323,6 +345,7 @@ function draw(dt, snap) {
   $("nowCycle").textContent = `cycle ${cycle.toLocaleString("en-US")}`;
   if (!state.dragging) $("timeline").value = String(cycle);
   updateLights(s.lights);
+  if (scene.info) $("gfxInfo").textContent = (({ quality, triangles, draws }) => `Now: ${quality}, ${triangles.toLocaleString("en-US")} triangles, ${draws} draw calls`)(scene.info());
   highlightWaypoints($("wpBody"), s.progress, cycle < view.total);
   if (inspectorOpen()) inspector.update(s.processor, view, now, snap);
 }
@@ -455,6 +478,13 @@ async function init() {
   clock.setSpeedIndex(params.has("speed") ? Number(params.get("speed")) : clock.speedIndex);
   $("speed").value = String(clock.speedIndex);
   updateSpeedText();
+  scene = await createScene();
+  $("sceneWrap").classList.toggle("full", $("scene").dataset.renderer === "webgl");   // the 3D picture fills the whole window
+  $("gfxRow").hidden = !scene.setQuality;                 // only the 3D scene has quality settings
+  if (scene.setQuality) {
+    $("gfxQuality").value = params.get("quality") || "auto";
+    $("gfxQuality").addEventListener("change", (e) => scene.setQuality(e.target.value));
+  }
   bindDrawers();
   bindPlayback();
   bindButtons();

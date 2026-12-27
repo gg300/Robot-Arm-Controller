@@ -117,8 +117,28 @@ It is a replay, not a live stream. A test checks that the end of one round equal
 **What happens when you press the emergency stop button on the page?**
 The page pauses at the current cycle, adds a button event at that cycle, asks the server for a new run and continues at the same cycle. Because every run starts from reset and is deterministic, everything before the press is identical.
 
-**Why does the arm move for only 44 % of the time?**
+**Why does the arm move for only 42 % of the time?**
 The processor spends about 1,000 clock cycles per waypoint on checking the four angles and sending the targets. A faster servo would lower the share even more, a slower one raises it. (Measured, `docs/report_data.md`.)
+
+## The 3D scene
+
+**What is procedural instancing here?**
+Parts that repeat (bolts, rivets, cooling fins, belt legs, finger teeth, and all the boxes) are `InstancedMesh`: one geometry drawn many times with a different matrix each, in one draw call. The positions are computed in code (a ring of bolts is a loop over angles).
+
+**What are PBR textures and where do they come from?**
+Physically based materials use an albedo (colour), a normal map (small bumps), roughness and metalness. We make all of them from numbers in `procedural.js` (tileable noise, scratches, stripes): the normal map is computed from a height field. No image files are loaded.
+
+**How does the planar reflection work?**
+The scene is drawn a second time from a camera mirrored in the floor plane into a small texture. The floor shows that texture under a semi-transparent glossy layer. It is cheap because the texture is small and the shadow map is reused.
+
+**What does the colour grading do?**
+One full-screen pass over the finished picture: filmic tone mapping, lift/gamma/gain, saturation, cool shadows and warm highlights, contrast, vignette, grain. During a fault the picture turns red.
+
+**How does it run on a computer with an integrated GPU?**
+It measures its own frame time and lowers the render scale, the mirror, the shadows and the anti-aliasing step by step, and it does not draw at all while paused. It also counts only a few hundred draw calls and about 100,000 triangles per frame. Honest limit: we have not measured it on a real integrated GPU.
+
+**What if the computer has no WebGL?**
+The page falls back to the 2D drawing. Everything else works the same.
 
 ## Testing
 

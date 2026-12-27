@@ -5,12 +5,14 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Robot Arm Controller</title>
   <link rel="stylesheet" href="style.css">
+  <!-- three.js is part of the project (web/vendor), so the page works without internet -->
+  <script type="importmap">{"imports": {"three": "./vendor/three/three.module.min.js", "three/addons/": "./vendor/three/addons/"}}</script>
 </head>
 <body>
   <!-- ======================= the simulation: this is all you see by default ======================= -->
   <main id="sceneWrap" class="stage">
-    <svg id="scene" viewBox="0 0 1000 620" preserveAspectRatio="xMidYMid meet" role="img"
-         aria-label="Robot arm moving boxes from the right conveyor belt to the left conveyor belt"></svg>
+    <div id="scene" class="scene" role="img"
+         aria-label="Robot arm moving boxes from the right conveyor belt to the left conveyor belt"></div>
 
     <div class="hud top-left">
       <div id="counter" class="counter" hidden>Boxes moved <b id="countNum">0</b></div>
@@ -97,6 +99,22 @@
       <div id="timeText" class="time">cycle 0 / 0</div>
       <div id="scaleFull" class="hint"></div>
       <div id="loopNote" class="hint" hidden>The simulation runs a few rounds from reset. The page then repeats one complete round, because the machine does the same thing in every round. The test suite checks that the end of one round looks exactly like the start of the next.</div>
+    </section>
+
+    <section id="gfxRow" hidden>
+      <h3>Graphics</h3>
+      <div class="row">
+        <label>Quality
+          <select id="gfxQuality">
+            <option value="auto">Automatic (follows the speed of your computer)</option>
+            <option value="high">High</option>
+            <option value="medium">Medium</option>
+            <option value="low">Low (no reflection, no shadows)</option>
+          </select>
+        </label>
+      </div>
+      <div id="gfxInfo" class="hint"></div>
+      <p class="hint">Drag the picture to look around, scroll to zoom, double-click to reset the view.</p>
     </section>
 
     <section>
