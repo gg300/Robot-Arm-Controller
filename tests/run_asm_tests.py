@@ -25,7 +25,13 @@ sys.path.insert(0, os.path.join(ROOT, "tools"))
 import assembler  # noqa: E402
 
 BUILD = os.path.join(ROOT, "build")
-SIM_EXE = os.path.join(BUILD, "run_program.vvp")
+# (folder, testbench top, executable). tests/asm run on the bare processor with a fake peripheral,
+# tests/system run on the processor connected to the real arm peripherals.
+SUITES = [("asm", "run_program"), ("system", "run_system")]
+
+
+def sim_exe(top):
+    return os.path.join(BUILD, top + ".vvp")
 
 
 def find_tool(name):
@@ -42,13 +48,14 @@ def rtl_files():
            sorted(glob.glob(os.path.join(ROOT, "rtl", "peripherals", "*.v")))
 
 
-def compile_simulator():
+def compile_simulators():
     os.makedirs(BUILD, exist_ok=True)
-    cmd = [find_tool("iverilog"), "-g2012", "-s", "run_program", "-o", SIM_EXE] + rtl_files() + \
-          [os.path.join(ROOT, "tb", "run_program.v")]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        sys.exit("compile failed:\n" + r.stdout + r.stderr)
+    for _folder, top in SUITES:
+        cmd = [find_tool("iverilog"), "-g2012", "-s", top, "-o", sim_exe(top)] + rtl_files() + \
+              [os.path.join(ROOT, "tb", top + ".v")]
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            sys.exit("compile failed:\n" + r.stdout + r.stderr)
 
 
 # ---------------------------------------------------------------------------
@@ -142,12 +149,12 @@ def actual_flags(actual):
         set(actual["FLAGS"]) <= set("01") else actual["FLAGS"]
 
 
-def run_one(path):
+def run_one(path, top="run_program"):
     """Assemble and simulate one test file. Returns a result dictionary."""
     name = os.path.basename(path)
     with open(path) as f:
         source = f.read()
-    result = {"name": name, "ok": False, "checks": 0, "problems": [], "covers": []}
+    result = {"name": name, "suite": os.path.basename(os.path.dirname(path)), "ok": False, "checks": 0, "problems": [], "covers": []}
 
     covers, cp_expect, final_expect = read_expectations(source)
     result["covers"] = covers
@@ -164,14 +171,15 @@ def run_one(path):
         if c not in used:
             result["problems"].append("COVERS lists %s but the program never uses it" % c)
 
-    os.makedirs(os.path.join(BUILD, "asm"), exist_ok=True)
-    hex_path = os.path.join(BUILD, "asm", name.replace(".asm", ".hex"))
+    folder = os.path.basename(os.path.dirname(path))
+    os.makedirs(os.path.join(BUILD, folder), exist_ok=True)
+    hex_path = os.path.join(BUILD, folder, name.replace(".asm", ".hex"))
     with open(hex_path, "w") as f:
         f.write(asm.hex_text())
     with open(hex_path.replace(".hex", ".lst"), "w") as f:
         f.write(asm.listing_text())
 
-    r = subprocess.run([find_tool("vvp"), SIM_EXE, "+HEX=" + hex_path, "+MAXCYCLES=20000"],
+    r = subprocess.run([find_tool("vvp"), sim_exe(top), "+HEX=" + hex_path, "+MAXCYCLES=20000"],
                        capture_output=True, text=True, timeout=60)
     cps, final, mem, timeout = parse_sim_output(r.stdout)
     if timeout or not final:
@@ -198,15 +206,17 @@ def run_one(path):
 
 def run_all(verbose=True):
     """Run every file. Returns (results, coverage) where coverage maps mnemonic -> [(file, ok)]."""
-    compile_simulator()
+    compile_simulators()
     results = []
-    for path in sorted(glob.glob(os.path.join(ROOT, "tests", "asm", "*.asm"))):
-        res = run_one(path)
-        results.append(res)
-        if verbose:
-            print("  %-4s %-24s %3d checks" % ("PASS" if res["ok"] else "FAIL", res["name"], res["checks"]))
-            for p in res["problems"]:
-                print("         - " + p)
+    for folder, top in SUITES:
+        for path in sorted(glob.glob(os.path.join(ROOT, "tests", folder, "*.asm"))):
+            res = run_one(path, top)
+            results.append(res)
+            if verbose:
+                print("  %-4s %-8s %-24s %3d checks" % ("PASS" if res["ok"] else "FAIL", folder,
+                                                         res["name"], res["checks"]))
+                for p in res["problems"]:
+                    print("         - " + p)
 
     coverage = {name: [] for name in assembler.OPCODES}
     for res in results:

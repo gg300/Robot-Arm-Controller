@@ -9,7 +9,7 @@ Exit code 0 only if everything passed. Run it after every change.
 Steps
   1. Verilog module testbenches   tb/modules/tb_*.v     (each prints "<NAME> TEST: N passed, M failed")
   2. Assembler unit tests         tests/test_assembler.py
-  3. Instruction tests            tests/asm/*.asm run on the Verilog processor
+  3. Assembly tests               tests/asm/*.asm (bare processor), tests/system/*.asm (with peripherals)
 """
 import glob
 import os
@@ -84,7 +84,7 @@ def main():
     print("== 3. Instruction tests (assembly programs on the processor)")
     results, coverage = asmtests.run_all(verbose=True)
     for r in results:
-        lines.append(("asm/%-23s" % r["name"], "%d checks" % r["checks"], r["ok"]))
+        lines.append(("%-28s" % (r["suite"] + "/" + r["name"]), "%d checks" % r["checks"], r["ok"]))
         all_ok &= r["ok"]
     untested = [n for n, e in coverage.items() if not e]
     if untested:

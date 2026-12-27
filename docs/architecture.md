@@ -135,29 +135,44 @@ Flags not listed for an instruction in the table are left unchanged by it. (Exam
 
 ## 6. Peripheral register map (base 448 = 0x1C0)
 
+Implemented in `rtl/peripherals/` (`arm_peripherals`, `servo`, `motion_timer`).
+
 | Addr | Offset | Name | Access | Description |
 |------|--------|------|--------|-------------|
-| 448 | 0 | TGT_BASE | W | target angle, base |
-| 449 | 1 | TGT_SHOULDER | W | target angle, shoulder |
-| 450 | 2 | TGT_ELBOW | W | target angle, elbow |
-| 451 | 3 | TGT_GRIP | W | target angle, gripper |
+| 448 | 0 | TGT_BASE | W (readable) | target angle, base |
+| 449 | 1 | TGT_SHOULDER | W (readable) | target angle, shoulder |
+| 450 | 2 | TGT_ELBOW | W (readable) | target angle, elbow |
+| 451 | 3 | TGT_GRIP | W (readable) | target angle, gripper |
 | 452 | 4 | POS_BASE | R | actual angle |
 | 453 | 5 | POS_SHOULDER | R | actual angle |
 | 454 | 6 | POS_ELBOW | R | actual angle |
 | 455 | 7 | POS_GRIP | R | actual angle |
 | 456 | 8 | STATUS | R | see below |
-| 457 | 9 | CONTROL | W | see below |
-| 458 | 10 | INPUT | R | see below |
-| 459 | 11 | TICK | R | free-running counter |
-| 460 | 12 | TIMER_DIV | W | motion tick divider (clock cycles per degree step) |
-| 461 | 13 | SAFE_MIN | W | configurable safe range minimum |
-| 462 | 14 | SAFE_MAX | W | configurable safe range maximum |
+| 457 | 9 | CONTROL | W (readable) | see below |
+| 458 | 10 | INPUT | R | bit 0 start button, bit 1 emergency stop button |
+| 459 | 11 | TICK | R | free-running counter, +1 every clock cycle, wraps at 65535 |
+| 460 | 12 | TIMER_DIV | W (readable) | clock cycles per one-degree step. Reset 16. 0 or 1 = every cycle |
+| 461 | 13 | SAFE_MIN | W (readable) | safe range minimum. Reset 0 |
+| 462 | 14 | SAFE_MAX | W (readable) | safe range maximum. Reset 180 |
+| 463 to 511 | 15 to 63 | unused | | read 0, writes ignored. Offset 63 (address 511) is the **test port** used by the testbenches |
 
-STATUS bits: 0 MOVING, 1 to 4 LIMIT_BASE..LIMIT_GRIP (latched), 5 HOLDING, 6 ESTOP_ACTIVE.
-CONTROL bits: 0 MOTOR_EN, 1 CLEAR_FAULT, 2 LED_RUN, 3 LED_FAULT, 4 BUZZER.
-INPUT bits: 0 START, 1 ESTOP_BTN.
+Decision: the write registers can also be read back. This lets firmware read-modify-write CONTROL and costs nothing.
 
-These addresses are a proposal and will be finalized with the peripheral milestone (Day 4).
+STATUS bits: 0 MOVING (any joint), 1 to 4 limit latch of base, shoulder, elbow, gripper, 5 HOLDING (object sensor), 6 ESTOP (latched).
+CONTROL bits: 0 MOTOR_EN, 1 CLEAR_FAULT (a pulse, never stored), 2 LED_RUN, 3 LED_FAULT, 4 BUZZER.
+
+### Peripheral behaviour decisions
+
+- **Motion:** each joint moves 1 degree per motion tick toward its target. A motion tick is one clock pulse every TIMER_DIV cycles. A joint moves only while MOTOR_EN is 1 and there is no emergency stop.
+- **MOVING** is 1 only for a joint that is really moving (motors on, no latched limit, position not equal to target). Under emergency stop or a latched limit it reads 0, so firmware must also check the fault bits.
+- **Limit switch:** angles are 0 to 180 and must also lie inside SAFE_MIN..SAFE_MAX. The target is a signed 16-bit number, so a "negative" target means going below 0. When the NEXT step would leave the allowed range, the joint's limit bit latches and the joint stays at its last valid angle. The latch is released only by CLEAR_FAULT. Clearing also sets target = position, so the joint does not retry the bad move.
+- **Emergency stop** (button in INPUT bit 1):
+  1. Combinational: in the same clock cycle the button is pressed, every joint stops and MOVING drops. The processor is not involved.
+  2. The next clock edge clears MOTOR_EN and sets the STATUS bit 6 latch.
+  3. While the latch is set, MOTOR_EN cannot be set again, whatever the firmware writes. Targets and LED/buzzer bits can still be written.
+  4. Writing CLEAR_FAULT while the button is released clears the latch. The firmware then writes CONTROL again to enable the motors. These need two separate writes.
+- **Object sensor (HOLDING):** `box_here AND gripper angle == 60`. The value 60 is the gripper "closed" angle (0 = open). `box_here` is driven by the testbench's box model.
+- **Test port:** writes to address 511 are ignored by the hardware. The testbenches print a checkpoint when they see one (see the instruction tests).
 
 ## 7. Control unit and clock cycles
 
@@ -195,6 +210,10 @@ The sign extend unit exists as its own module, but the control unit always selec
 | control_unit | tb/modules/tb_control_unit.v | 67 |
 | cpu (hand-written machine code) | tb/modules/tb_cpu.v | 37 |
 | assembler (Python, tests/test_assembler.py) | 39 unit tests |
+| motion_timer | tb/modules/tb_motion_timer.v | 13 |
+| servo | tb/modules/tb_servo.v | 39 |
+| arm_peripherals | tb/modules/tb_arm_peripherals.v | 75 |
+| processor + peripherals (tests/system/*.asm) | tb/run_system.v | 3 programs |
 
 ## 9. Assembler syntax summary
 

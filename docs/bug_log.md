@@ -8,6 +8,12 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 2 | tb_regfile.v (test) | iverilog syntax error on first compile | `expect` is a reserved word in SystemVerilog (`-g2012`) and was used as a task name | Renamed the task to `check_regs` |
 | 3 | architecture.md (design) | Review while writing the ALU | The opcode table listed AND/OR/XOR/NOT/TST as changing only Z and N, while the flag rules said they clear C and V | Table changed to match the flag rules (ZNCV, C and V cleared) |
 | 4 | illegal_opcode.asm (test) | The runner's COVERS check | The test claimed to cover HALT but never used it | Removed the wrong COVERS line |
+| 5 | tb_servo.v (test) | tb_servo failed "disabled: not moving" | The test checked a combinational output in the same instant it changed `enable`, before the logic had settled | Added `#1` after the change |
+| 6 | docs (design) | Writing the peripheral tests | The requirement says the processor writes CONTROL, but the emergency stop must also be able to turn the motors off. A plain register would let the firmware re-enable them | MOTOR_EN is forced to 0 while the stop is active or latched, and clearing the fault and re-enabling the motors need two separate writes |
+
+## Mutation checks
+
+Day 4: the emergency stop path was changed to ignore the live button (latch only). `tb_arm_peripherals` reported 7 failures ("moving drops at once", "frozen at the next edge" and others). Reverted, all passing.
 
 ## Mutation check (Day 3)
 
