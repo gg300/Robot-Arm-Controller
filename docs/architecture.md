@@ -194,3 +194,21 @@ The sign extend unit exists as its own module, but the control unit always selec
 | memory + sign_extend | tb/modules/tb_memory.v | 21 |
 | control_unit | tb/modules/tb_control_unit.v | 67 |
 | cpu (hand-written machine code) | tb/modules/tb_cpu.v | 37 |
+| assembler (Python, tests/test_assembler.py) | 39 unit tests |
+
+## 9. Assembler syntax summary
+
+```
+; comment
+NAME  .equ 448          named constant (also: .equ NAME, 448)
+label:                  label = address of the next word
+.org 256                set the address of the next word
+.word 1, 0x10, LABEL    data words (numbers, constants, labels, + and -)
+.space 8                8 zero words
+LD X, TABLE + 1         instruction (mnemonics and X/Y are not case sensitive)
+```
+
+- Immediates are 0..511 (negative is an error, use SUBI). Direct addresses are 0..511. Branch addresses are 0..1023.
+- Instructions must be at addresses 0..255. Data words must be at 0..447. Anything else is an error ("program too large", "outside the data area").
+- Output: `.hex` (one 16-bit word per line, loaded by `$readmemh`), optional listing (`-l`) and address map (`-j`, used by the web inspector).
+- A test checks that the assembler opcode table equals the `OP_*` constants in `control_unit.v`.
