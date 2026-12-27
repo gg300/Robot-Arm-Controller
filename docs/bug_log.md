@@ -10,6 +10,8 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 4 | illegal_opcode.asm (test) | The runner's COVERS check | The test claimed to cover HALT but never used it | Removed the wrong COVERS line |
 | 5 | tb_servo.v (test) | tb_servo failed "disabled: not moving" | The test checked a combinational output in the same instant it changed `enable`, before the logic had settled | Added `#1` after the change |
 | 6 | docs (design) | Writing the peripheral tests | The requirement says the processor writes CONTROL, but the emergency stop must also be able to turn the motors off. A plain register would let the firmware re-enable them | MOTOR_EN is forced to 0 while the stop is active or latched, and clearing the fault and re-enabling the motors need two separate writes |
+| 7 | tools/simulate.py | test_trace `test_missing_hex_file_is_reported` failed | With a missing hex file the simulator only prints a warning and runs on an empty memory (all NOP), so the user would get a long, meaningless "timeout" trace | `run_simulation` checks that the program file exists and raises a clear error |
+| 8 | tests/test_trace.py (test) | the assembler rejected the test program | The constant name `DIV` is also the DIV instruction, so the assembler correctly refused it | Renamed the constant to `TIMER_DIV` |
 
 ## Mutation checks
 

@@ -23,6 +23,7 @@ import sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.join(ROOT, "tools"))
 import assembler  # noqa: E402
+import toolchain  # noqa: E402
 
 BUILD = os.path.join(ROOT, "build")
 # (folder, testbench top, executable). tests/asm run on the bare processor with a fake peripheral,
@@ -35,27 +36,21 @@ def sim_exe(top):
 
 
 def find_tool(name):
-    """Find iverilog/vvp, also in ~/.local/bin where the project installs them."""
-    path = os.environ.get("PATH", "") + os.pathsep + os.path.expanduser("~/.local/bin")
-    found = shutil.which(name, path=path)
-    if not found:
-        sys.exit("error: '%s' not found. Install Icarus Verilog (see README)." % name)
-    return found
+    try:
+        return toolchain.find_tool(name)
+    except toolchain.ToolError as e:
+        sys.exit("error: " + str(e))
 
 
-def rtl_files():
-    return sorted(glob.glob(os.path.join(ROOT, "rtl", "*.v"))) + \
-           sorted(glob.glob(os.path.join(ROOT, "rtl", "peripherals", "*.v")))
+rtl_files = toolchain.rtl_files
 
 
 def compile_simulators():
-    os.makedirs(BUILD, exist_ok=True)
     for _folder, top in SUITES:
-        cmd = [find_tool("iverilog"), "-g2012", "-s", top, "-o", sim_exe(top)] + rtl_files() + \
-              [os.path.join(ROOT, "tb", top + ".v")]
-        r = subprocess.run(cmd, capture_output=True, text=True)
-        if r.returncode != 0:
-            sys.exit("compile failed:\n" + r.stdout + r.stderr)
+        try:
+            toolchain.compile_testbench(top, os.path.join(ROOT, "tb", top + ".v"), sim_exe(top), force=True)
+        except toolchain.ToolError as e:
+            sys.exit(str(e))
 
 
 # ---------------------------------------------------------------------------

@@ -25,8 +25,8 @@ Prints a one-page summary and writes `docs/instruction_coverage.md`. Exit code 0
 
 | Folder | Content |
 |--------|---------|
-| `rtl/` | Verilog design: alu, regfile, memory, sign_extend, control_unit, cpu |
-| `tb/` | Testbenches. `tb/modules/` has one per module, `tb/run_program.v` is the generic program runner |
-| `tools/` | Assembler |
-| `tests/` | Assembler unit tests and `tests/asm/` instruction tests |
-| `docs/` | Requirements, architecture notes, bug log, instruction coverage |
+| `rtl/` | Verilog design: alu, regfile, memory, sign_extend, control_unit, cpu, robot_system. `rtl/peripherals/` has the arm hardware |
+| `tb/` | Testbenches. `tb/modules/` has one per module, `tb/run_program.v` and `tb/run_system.v` run test programs, `tb/main_tb.v` is the main testbench that writes the JSON trace |
+| `tools/` | Assembler, `simulate.py` (runs a simulation and returns the trace) |
+| `tests/` | Assembler and trace tests, `tests/asm/` instruction tests, `tests/system/` programs on the real peripherals |
+| `docs/` | Requirements, architecture notes, trace format, bug log, instruction coverage |

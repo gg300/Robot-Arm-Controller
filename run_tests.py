@@ -8,7 +8,7 @@ Exit code 0 only if everything passed. Run it after every change.
 
 Steps
   1. Verilog module testbenches   tb/modules/tb_*.v     (each prints "<NAME> TEST: N passed, M failed")
-  2. Assembler unit tests         tests/test_assembler.py
+  2. Python unit tests            tests/test_assembler.py, tests/test_trace.py (full simulation runs)
   3. Assembly tests               tests/asm/*.asm (bare processor), tests/system/*.asm (with peripherals)
 """
 import glob
@@ -54,13 +54,14 @@ def run_module_testbenches(verbose):
     return rows
 
 
-def run_assembler_tests():
+def run_unittest_module(module_name):
     sys.path.insert(0, os.path.join(ROOT, "tests"))
-    suite = unittest.defaultTestLoader.loadTestsFromName("test_assembler")
+    sys.path.insert(0, os.path.join(ROOT, "tools"))
+    suite = unittest.defaultTestLoader.loadTestsFromName(module_name)
     result = unittest.TextTestRunner(stream=open(os.devnull, "w"), verbosity=0).run(suite)
     bad = len(result.failures) + len(result.errors)
     for test, trace in result.failures + result.errors:
-        print("assembler test failed: %s\n%s" % (test, trace))
+        print("%s failed: %s\n%s" % (module_name, test, trace))
     return result.testsRun - bad, bad
 
 
@@ -75,11 +76,12 @@ def main():
         lines.append(("%-28s" % name, "%d checks" % (passed + failed), ok))
         all_ok &= ok
 
-    print("== 2. Assembler unit tests")
-    passed, failed = run_assembler_tests()
-    ok = failed == 0 and passed > 0
-    lines.append(("%-28s" % "test_assembler.py", "%d tests" % (passed + failed), ok))
-    all_ok &= ok
+    print("== 2. Python unit tests (assembler, trace)")
+    for module_name in ("test_assembler", "test_trace"):
+        passed, failed = run_unittest_module(module_name)
+        ok = failed == 0 and passed > 0
+        lines.append(("%-28s" % (module_name + ".py"), "%d tests" % (passed + failed), ok))
+        all_ok &= ok
 
     print("== 3. Instruction tests (assembly programs on the processor)")
     results, coverage = asmtests.run_all(verbose=True)
