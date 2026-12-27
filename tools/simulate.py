@@ -21,6 +21,10 @@ class SimulationError(Exception):
     """The simulation could not run or did not produce a trace. Message is for the user."""
 
 
+class SimulationTimeout(SimulationError):
+    """The simulator process ran longer than the allowed wall-clock time."""
+
+
 def write_events(path, events):
     """events: list of (cycle, code, a0, a1, a2); shorter tuples are padded with zeros."""
     rows = []
@@ -60,7 +64,7 @@ def run_simulation(hex_path, trace_path, events=None, name="program", max_cycles
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except subprocess.TimeoutExpired:
-        raise SimulationError("simulation timed out after %d seconds" % timeout)
+        raise SimulationTimeout("the simulation took longer than %s seconds and was stopped" % timeout)
 
     if r.returncode != 0 or not os.path.exists(trace_path):
         raise SimulationError("simulation failed:\n" + r.stdout + r.stderr)

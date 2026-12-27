@@ -9,6 +9,7 @@ Exit code 0 only if everything passed. Run it after every change.
 Steps
   1. Verilog module testbenches   tb/modules/tb_*.v     (each prints "<NAME> TEST: N passed, M failed")
   2. Python unit tests            tests/test_assembler.py, test_trace.py, test_scenarios.py (full simulation runs)
+  2b. Flask server tests          tests/test_server.py (needs Flask, found automatically)
   3. Assembly tests               tests/asm/*.asm (bare processor), tests/system/*.asm (with peripherals)
 """
 import glob
@@ -65,6 +66,32 @@ def run_unittest_module(module_name):
     return result.testsRun - bad, bad
 
 
+def flask_python():
+    """A python interpreter that can import flask: this one, or the project's virtual environment."""
+    import importlib.util
+    if importlib.util.find_spec("flask"):
+        return sys.executable
+    for candidate in (os.path.join(ROOT, ".venv", "bin", "python"),
+                      os.path.expanduser("~/.local/venv-cet/bin/python")):
+        if os.path.exists(candidate):
+            return candidate
+    return None
+
+
+def run_server_tests():
+    """Run tests/test_server.py with a python that has flask. Returns (passed, failed, note)."""
+    py = flask_python()
+    if py is None:
+        return 0, 1, "Flask is not installed (pip install -r requirements.txt)"
+    r = subprocess.run([py, os.path.join(ROOT, "tests", "test_server.py")], capture_output=True, text=True)
+    m = re.search(r"Ran (\d+) tests", r.stderr)
+    total = int(m.group(1)) if m else 0
+    ok = r.returncode == 0 and total > 0
+    if not ok:
+        print(r.stderr[-3000:])
+    return (total, 0, "") if ok else (0, max(total, 1), "see output above")
+
+
 def main():
     verbose = "-v" in sys.argv
     start = time.time()
@@ -82,6 +109,12 @@ def main():
         ok = failed == 0 and passed > 0
         lines.append(("%-28s" % (module_name + ".py"), "%d tests" % (passed + failed), ok))
         all_ok &= ok
+
+    print("== 2b. Flask server tests")
+    passed, failed, note = run_server_tests()
+    ok = failed == 0 and passed > 0
+    lines.append(("%-28s" % "test_server.py", "%d tests %s" % (passed + failed, note), ok))
+    all_ok &= ok
 
     print("== 3. Instruction tests (assembly programs on the processor)")
     results, coverage = asmtests.run_all(verbose=True)

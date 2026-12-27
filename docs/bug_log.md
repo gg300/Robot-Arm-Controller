@@ -18,6 +18,8 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 12 | tests/test_scenarios.py (test) | divider test | Comparing total run times hides the speed difference, because the base is already moving while the processor sends the other targets | The test measures the base travel time from the trace (79 steps x divider) |
 | 13 | tb/main_tb.v | scenario tests took 34 s | The testbench looped over 22 signals in every clock cycle | Compare one packed vector and loop only when it changed (100000 cycles: 6.8 s to 2.4 s) |
 | 14 | tools/scenario.py | test_too_many_waypoints did not raise | My formula allowed 33 entries, while the documented limit is 32 | The limit is fixed at 32 and asserted to fit in the data area |
+| 15 | server/app.py | test_server `test_wrong_method` | The catch-all route for static files matched `GET /api/run` first, so the answer was 404 instead of 405 | The static route answers 405 for the POST-only address |
+| 16 | tools/toolchain.py | design review before the server | Two requests could compile the testbench at the same moment and one simulation could load a half-written file | Compile under a lock into a temporary name, then rename |
 
 ## Mutation checks
 

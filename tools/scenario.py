@@ -240,16 +240,20 @@ def image_to_hex(words):
     return "".join("%04X\n" % words.get(a, 0) for a in range(top + 1))
 
 
-def run_scenario(scenario, workdir, name=None):
-    """Validate, build the image, run the simulation. Returns (trace, assembler, clean_scenario)."""
-    clean = validate(scenario)
-    asm = firmware_assembly()
+def run_clean(clean, asm, workdir, name=None, timeout=60):
+    """Run a validated scenario with an assembled firmware. Returns the trace."""
     image = build_image(clean, asm.words)
     base = name or "run"
     hex_path = os.path.join(workdir, base + ".hex")
     with open(hex_path, "w") as f:
         f.write(image_to_hex(image))
-    trace = simulate.run_simulation(hex_path, os.path.join(workdir, base + ".json"),
-                                    events=simulator_events(clean), name=clean["name"].replace(" ", "_"),
-                                    max_cycles=clean["max_cycles"])
-    return trace, asm, clean
+    return simulate.run_simulation(hex_path, os.path.join(workdir, base + ".json"),
+                                   events=simulator_events(clean), name=clean["name"].replace(" ", "_"),
+                                   max_cycles=clean["max_cycles"], timeout=timeout)
+
+
+def run_scenario(scenario, workdir, name=None, timeout=60):
+    """Validate, build the image, run the simulation. Returns (trace, assembler, clean_scenario)."""
+    clean = validate(scenario)
+    asm = firmware_assembly()
+    return run_clean(clean, asm, workdir, name, timeout), asm, clean

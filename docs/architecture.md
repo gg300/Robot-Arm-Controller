@@ -216,6 +216,7 @@ The sign extend unit exists as its own module, but the control unit always selec
 | processor + peripherals (tests/system/*.asm) | tb/run_system.v | 3 programs |
 | main testbench and trace (tests/test_trace.py) | tb/main_tb.v | 19 tests |
 | firmware scenarios (tests/test_scenarios.py) | tb/main_tb.v + golden model | 32 tests |
+| Flask server (tests/test_server.py) | | 31 tests |
 
 ## 9. Assembler syntax summary
 
@@ -281,3 +282,18 @@ Result codes: 0 done, 1 fault, 2 rejected. Other subroutines: SETUP, GOHOME, REA
 ## 11. Golden model and scenario tests
 
 `tests/golden_model.py` predicts, for a scenario, the order of finished moves (progress codes), the pose of the arm at each of them, the final pose, the final box position and the pick and place events. It models only the rules, not the processor. `tests/test_scenarios.py` compares the Verilog result with it. The runs with a hardware fault or an emergency stop are checked against stated behaviour instead (latch sequences, frozen arm, recovery order).
+
+## 12. Server (server/app.py)
+
+| Request | Answer |
+|---------|--------|
+| `GET /` and other files | the static web page (`web/`) |
+| `GET /api/default` | the default pick-and-place scenario |
+| `GET /api/firmware` | firmware source plus address map (address, source line, symbols) |
+| `POST /api/run` | `{"scenario": cleaned scenario, "trace": the simulator trace, "map": address map}` |
+
+Steps of a run: validate the JSON (all problems at once) -> assemble the firmware (cached until the file changes) -> write the scenario into the memory image and the event file inside a private temporary folder -> run the Verilog simulation as a subprocess with a real-time limit (30 s) -> return the trace untouched -> delete the folder.
+
+Errors are always `{"error": {"stage": ..., "messages": [...]}}`: 400 validation (angles, waypoint count, event times), 413 request larger than 256 KB, 500 assembler or simulator problem, 503 all simulation slots busy (2 at the same time), 504 simulation timeout. Unexpected exceptions return a generic 500 and the details only go to the server log. The server contains no arm logic. Compiling the testbench is protected by a lock and an atomic rename, so parallel requests cannot break each other.
+
+Test count: 31 tests in `tests/test_server.py` (needs Flask).

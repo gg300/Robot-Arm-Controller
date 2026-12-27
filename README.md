@@ -11,6 +11,13 @@ Everything is simulated with Icarus Verilog.
 On Ubuntu: `sudo apt install iverilog gtkwave python3-venv`, then `pip install flask` in a virtual environment.
 The test scripts also look for `iverilog` and `vvp` in `~/.local/bin`.
 
+## Start the demo (one command)
+
+    python3 run_demo.py
+
+Then open http://127.0.0.1:5000. It uses Flask from `.venv` or `~/.local/venv-cet` if the system python has none.
+Create the environment once: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
+
 ## Run all tests (one command)
 
     python3 run_tests.py
@@ -27,6 +34,9 @@ Prints a one-page summary and writes `docs/instruction_coverage.md`. Exit code 0
 |--------|---------|
 | `rtl/` | Verilog design: alu, regfile, memory, sign_extend, control_unit, cpu, robot_system. `rtl/peripherals/` has the arm hardware |
 | `tb/` | Testbenches. `tb/modules/` has one per module, `tb/run_program.v` and `tb/run_system.v` run test programs, `tb/main_tb.v` is the main testbench that writes the JSON trace |
-| `tools/` | Assembler, `simulate.py` (runs a simulation and returns the trace) |
+| `tools/` | Assembler, `simulate.py` (runs a simulation and returns the trace), `scenario.py` (validates a scenario and builds the memory image) |
+| `firmware/` | `arm.asm`, the robot arm firmware |
+| `server/` | Flask server (`app.py`) |
+| `web/` | The web page |
 | `tests/` | Assembler and trace tests, `tests/asm/` instruction tests, `tests/system/` programs on the real peripherals |
 | `docs/` | Requirements, architecture notes, trace format, bug log, instruction coverage |

@@ -3,9 +3,13 @@ import glob
 import os
 import shutil
 import subprocess
+import threading
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 BUILD = os.path.join(ROOT, "build")
+
+
+_compile_lock = threading.Lock()      # two server requests must not compile the same testbench at once
 
 
 class ToolError(Exception):
@@ -31,12 +35,18 @@ def compile_testbench(top, tb_file, exe=None, force=False):
     os.makedirs(BUILD, exist_ok=True)
     exe = exe or os.path.join(BUILD, top + ".vvp")
     sources = rtl_files() + [tb_file]
-    if not force and os.path.exists(exe):
-        newest = max(os.path.getmtime(s) for s in sources)
-        if os.path.getmtime(exe) >= newest:
-            return exe
-    cmd = [find_tool("iverilog"), "-g2012", "-s", top, "-o", exe] + sources
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    if r.returncode != 0:
-        raise ToolError("Verilog compile failed:\n" + r.stdout + r.stderr)
+    with _compile_lock:
+        if not force and os.path.exists(exe):
+            newest = max(os.path.getmtime(s) for s in sources)
+            if os.path.getmtime(exe) >= newest:
+                return exe
+        # compile to a temporary name and rename, so a running simulation never sees a half-written file
+        tmp = "%s.%d.tmp" % (exe, os.getpid())
+        cmd = [find_tool("iverilog"), "-g2012", "-s", top, "-o", tmp] + sources
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            if os.path.exists(tmp):
+                os.remove(tmp)
+            raise ToolError("Verilog compile failed:\n" + r.stdout + r.stderr)
+        os.replace(tmp, exe)
     return exe
