@@ -14,7 +14,7 @@ import { RoomEnvironment } from "three/addons/RoomEnvironment.js";
 import * as proc from "./procedural.js";
 import { QualityController, LEVELS, parseQuality } from "./quality.js";
 import { ARM, fk3d, carriedBox, beltLayout, slotPosition, boxOnSurface } from "./arm3d.js";
-import { BELT } from "./belt.js";
+import { BELT, treadOffset } from "./belt.js";
 import { SLOTS } from "./trace.js";
 
 const R = (deg) => (deg * Math.PI) / 180;
@@ -523,15 +523,23 @@ export class Scene3D {
     const tread = this.mat.beltTread.clone();
     for (const key of ["map", "normalMap", "roughnessMap"]) {
       tread[key] = this.mat.beltTread[key].clone();
-      tread[key].repeat.set(L / BELT.PITCH, 1);
       tread[key].needsUpdate = true;
     }
     tread.metalnessMap = tread.roughnessMap;
-    const mats = [this.mat.beltSide, this.mat.beltSide, tread, this.mat.beltSide, this.mat.beltSide, this.mat.beltSide];
-    const belt = new THREE.Mesh(new RoundedBoxGeometry(L - 12, 6, W - 14, 2, 1.2), mats[2]);
+    const belt = new THREE.Mesh(new RoundedBoxGeometry(L - 12, 6, W - 14, 2, 1.2), this.mat.beltSide);
     belt.position.set(0, top - 3, 0);
     belt.receiveShadow = true;
     g.add(belt);
+    // The tread is a flat plane on top. Its texture u axis points along +x (PlaneGeometry, only turned about x),
+    // so that scrolling the offset moves the tread along the belt in a known direction.
+    const surfaceLength = L - 20;
+    const surfaceGeo = new THREE.PlaneGeometry(surfaceLength, W - 20);
+    surfaceGeo.rotateX(-Math.PI / 2);
+    for (const key of ["map", "normalMap", "roughnessMap"]) tread[key].repeat.set(surfaceLength / BELT.PITCH, 1);
+    const surface = new THREE.Mesh(surfaceGeo, tread);
+    surface.position.set(0, top + 0.06, 0);
+    surface.receiveShadow = true;
+    g.add(surface);
     g.userData.tread = tread;
     // end drums
     for (const sx of [-1, 1]) this.add(g, this.cylZ(7.5, W - 14, 20), this.mat.beltSide, sx * (L / 2 - 8), top - 6.5, 0, true, true);
@@ -553,6 +561,13 @@ export class Scene3D {
     this.instances(g, new THREE.CylinderGeometry(9, 9, 4, 14), this.mat.steel, feet);
     g.name = name;
     return g;
+  }
+
+  scrollTread(belt, offset) {
+    const t = belt.userData.tread;
+    t.map.offset.x = offset;
+    t.normalMap.offset.x = offset;
+    t.roughnessMap.offset.x = offset;
   }
 
   // the mechanical stop at the end of the right belt: hazard coloured block
@@ -700,12 +715,8 @@ export class Scene3D {
     this.boxes(state, p, dt);
     this.lampState(lights);
     if (this.belts) {
-      this.belts.right.userData.tread.map.offset.x = (elapsed / BELT.R_DIV / BELT.PITCH) % 1;
-      this.belts.left.userData.tread.map.offset.x = (elapsed / BELT.L_DIV / BELT.PITCH) % 1;
-      this.belts.right.userData.tread.normalMap.offset.x = this.belts.right.userData.tread.map.offset.x;
-      this.belts.left.userData.tread.normalMap.offset.x = this.belts.left.userData.tread.map.offset.x;
-      this.belts.right.userData.tread.roughnessMap.offset.x = this.belts.right.userData.tread.map.offset.x;
-      this.belts.left.userData.tread.roughnessMap.offset.x = this.belts.left.userData.tread.map.offset.x;
+      this.scrollTread(this.belts.right, treadOffset(elapsed, BELT.R_DIV));
+      this.scrollTread(this.belts.left, treadOffset(elapsed, BELT.L_DIV));
     }
     this.faultLight.intensity = this.faultTint * 90000;
     this.gradeMaterial.uniforms.faultTint.value = this.faultTint * 0.55;

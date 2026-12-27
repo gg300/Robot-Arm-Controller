@@ -7,6 +7,8 @@ import * as proc from "../../web/js/procedural.js";
 import { QualityController, LEVELS, parseQuality, FRAME_SLOW_MS, FRAME_FAST_MS } from "../../web/js/quality.js";
 import { ARM, fk3d, worldPoint, carriedBox, boxOnSurface, groundPoint3d, beltLayout, slotPosition } from "../../web/js/arm3d.js";
 import { GEOM, armPoints, planePoints, groundPoint } from "../../web/js/geometry.js";
+import { BELT, treadOffset } from "../../web/js/belt.js";
+import * as THREE from "../../web/vendor/three/three.module.min.js";
 
 const sum = (a) => a.reduce((x, y) => x + y, 0);
 const checksum = (arr) => sum(Array.from(arr).filter((_, i) => i % 7 === 0));
@@ -268,4 +270,31 @@ test("world point helper", () => {
   assert.ok(near(p.x, 0, 1e-9) && near(p.z, 100, 1e-9) && near(p.y, ARM.PLINTH + 20));
   assert.deepEqual(Object.keys(groundPoint3d({ base: 0, shoulder: 90, elbow: 90 })), ["x", "z"]);
   assert.ok(armPoints);
+});
+
+// ---------------------------------------------------------------- the belt tread must move the same way as the boxes
+test("the belt surface is a plane whose texture u axis points along +x (so the scroll direction is known)", () => {
+  const plane = new THREE.PlaneGeometry(300, 40);
+  plane.rotateX(-Math.PI / 2);                      // the way scene3d.js lays the surface down
+  const pos = plane.attributes.position;
+  const uv = plane.attributes.uv;
+  let sx = 0, su = 0, sxu = 0;
+  for (let i = 0; i < pos.count; i++) { sx += pos.getX(i); su += uv.getX(i); sxu += pos.getX(i) * uv.getX(i); }
+  const covariance = sxu / pos.count - (sx / pos.count) * (su / pos.count);
+  assert.ok(covariance > 0, "u grows toward +x");
+  for (let i = 0; i < pos.count; i++) assert.ok(Math.abs(pos.getY(i)) < 1e-9, "flat in the xz plane");
+});
+
+test("tread offset: grows with time, wraps after one pitch, and moves content toward -x", () => {
+  assert.equal(treadOffset(0, BELT.R_DIV), 0);
+  assert.ok(treadOffset(8, BELT.R_DIV) > treadOffset(4, BELT.R_DIV), "grows");
+  assert.equal(treadOffset(BELT.R_DIV * BELT.PITCH, BELT.R_DIV), 0, "one pitch = one full tile: back to the start");
+  assert.ok(Math.abs(treadOffset(BELT.R_DIV * BELT.PITCH * 3 + 2 * BELT.R_DIV, BELT.R_DIV) - 2 / BELT.PITCH) < 1e-9);
+  // a texture feature sits where u + offset = const, so its u position (and with u along +x its x) is const - offset:
+  // it moves toward -x while the offset grows. That is the direction in which the boxes travel on both belts.
+  const featureU = (offset) => 0.5 - offset;
+  assert.ok(featureU(treadOffset(8, BELT.R_DIV)) < featureU(treadOffset(4, BELT.R_DIV)));
+  // the speed: one belt unit per R_DIV (right belt) or L_DIV (left belt) cycles, where the tile is PITCH units long
+  assert.ok(Math.abs(treadOffset(BELT.L_DIV, BELT.L_DIV) - 1 / BELT.PITCH) < 1e-12);
+  assert.ok(Math.abs(treadOffset(BELT.R_DIV, BELT.R_DIV) - 1 / BELT.PITCH) < 1e-12);
 });

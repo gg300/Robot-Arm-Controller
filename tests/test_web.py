@@ -370,6 +370,49 @@ class Scene3DTests(unittest.TestCase):
         self.assertLess(low_bottom, bottom, "the lowest quality has no mirror")
         self.assertGreater(top, 0)
 
+    def shot(self, query):
+        """A screenshot of the 3D page as a decoded PNG. Software WebGL sometimes needs a second try for the first frame."""
+        from png_util import read_png, count_pixels
+        for _attempt in range(3):
+            path = os.path.join(tempfile.mkdtemp(), "shot.png")
+            r = self.chrome(["--screenshot=" + path, self.url(query)], GL_FLAGS)
+            self.assertEqual(r.returncode, 0, r.stderr[-300:])
+            png = read_png(path)
+            if count_pixels(png, lambda r_, g, b: r_ > 190 and 60 < g < 140 and b < 60) > 400:      # the arm is in the picture
+                return png
+        self.fail("the 3D scene was not drawn")
+
+    @staticmethod
+    def best_shift(a, b, x0, x1, y0=573, y1=591, reach=3):
+        """How many pixels the picture b has moved to the right compared with a (negative: to the left), in a strip."""
+        _w, _h, c, rows_a = a
+        rows_b = b[3]
+        lum = lambda rows, y, x: rows[y][x * c] * 0.3 + rows[y][x * c + 1] * 0.59 + rows[y][x * c + 2] * 0.11
+        best = {}
+        for shift in range(-reach, reach + 1):
+            total = 0
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    total += abs(lum(rows_a, y, x) - lum(rows_b, y, x + shift))
+            best[shift] = total / ((y1 - y0) * (x1 - x0))
+        return min(best, key=best.get), best
+
+    def test_the_belt_tread_moves_the_same_way_as_the_boxes_on_it(self):
+        """The boxes on both belts travel to the left. The stripes of the belts must travel to the left as well:
+        the screenshot one belt step later shows the same stripes about one pixel further left."""
+        if not self.gl:
+            self.skipTest("this Chrome has no software WebGL")
+        t0 = self.shot("t=2000&quality=high")
+        right_step = self.shot("t=2004&quality=high")        # the right belt moves one unit in 4 clock cycles
+        left_step = self.shot("t=2016&quality=high")         # the left belt moves one unit in 16 clock cycles
+        # strips on the belt surfaces where no box stands at that time (the free end of the right belt, most of the left belt)
+        shift_r, sad_r = self.best_shift(t0, right_step, 1345, 1445)
+        shift_l, sad_l = self.shift_left = self.best_shift(t0, left_step, 200, 520)
+        self.assertLess(shift_r, 0, "right belt: stripes moved to the right (%s)" % sad_r)
+        self.assertLess(shift_l, 0, "left belt: stripes moved to the right (%s)" % sad_l)
+        self.assertLess(sad_r[-1], sad_r[1], "right belt: a move of one pixel to the left explains the picture better than one to the right")
+        self.assertLess(sad_l[-1], sad_l[1], "left belt: the same")
+
     def test_without_webgl_the_page_falls_back_to_the_2d_scene(self):
         dom = self.dom("t=16200", flags=["--disable-gpu"], wait_for_frame=False)
         self.assertIn('data-renderer="svg"', dom)

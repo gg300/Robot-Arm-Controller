@@ -43,8 +43,12 @@ Every defect found, how it was found, the cause and the fix. Goes into the repor
 | 37 | tests/test_web.py (test) | the picture test failed once in about five runs (47 orange pixels instead of 400) | Software WebGL needs a few seconds to compile the shaders, and the page was sometimes read before its first frame | The tests read again (at most three times) until the frame statistics exist |
 | 38 | tests/test_web.py (test) | the recovery test failed | The test assumed that the trace of the first run lasted until cycle 9,500, but with the new park pose the emergency stop ends it earlier | The test checks the relation between the release and the start event (800 cycles apart) |
 | 39 | web (page) | screenshot | The 3D picture stopped above the control bar and left a visible seam | The 3D canvas fills the whole window |
+| 40 | web/js/scene3d.js | the user saw the right belt move to the right while the boxes on it moved left | The belt surface was a rounded box whose texture u axis I had not checked, and I guessed the sign of the scroll | The surface is a flat plane (u along +x, verified against three.js in a test). `treadOffset` has a documented sign. A pixel test (screenshots one belt step apart) and a logic test check the direction. With the sign reversed both fail |
+| 41 | tb/main_tb.v (world model) | the user saw the next box pass right through the box that had just been picked | The box became "carried" at the moment the gripper closed, but it still sat at the stop. The queue moved up at once into that place | The stop stays occupied until the arm has lifted the box (shoulder or elbow 8 degrees away from the pick pose, about 38 units). `CollisionTests` (5 tests), four fail with the old behaviour. Found by the user. I had only tested positions of boxes against each other, not the box in the gripper |
 
 ## Mutation checks
+
+Day 8: (1) the rule that keeps the stop occupied during the lift was switched off: 4 of the 5 new collision tests failed. (2) The sign of the belt scroll was reversed: the pixel test (stripes moved to the right) and the logic test failed. Both reverted.
 
 Day 6: the trace lookup in the page (`lastAtOrBefore`) was changed from `<=` to `<`. Four tests failed (Node unit tests and the three real-trace checks). Reverted.
 

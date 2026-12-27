@@ -26,6 +26,7 @@ Only present when the event file has code 4. The conveyors are part of the simul
 
 - Right belt: always running (one unit per 4 clock cycles). Boxes queue behind a mechanical stop 260 units from the far end, 60 units apart. When the front box is taken, the queue moves up and a new box is put on the far end. At the start there are four boxes.
 - The arm takes the front box when the gripper is closed (60) and the base, shoulder and elbow are each within 2 degrees of the pick pose.
+- The picked box still sits at the stop until the arm has lifted it: while the shoulder and the elbow are within 8 degrees of the pick pose (about 38 units of lift, more than the height of a box) and the base within 20, the stop counts as occupied and the queue does not move up. Without this rule the next box moved through the picked one.
 - A box in the gripper that is released (gripper below 60) within 2 degrees of the place pose lands at the start of the left belt. Anywhere else it falls to the floor.
 - Left belt: always running (one unit per 16 clock cycles). A box falls off the end after 260 units.
 - The testbench has 8 box slots.

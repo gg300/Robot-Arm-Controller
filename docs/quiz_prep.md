@@ -117,6 +117,12 @@ It is a replay, not a live stream. A test checks that the end of one round equal
 **What happens when you press the emergency stop button on the page?**
 The page pauses at the current cycle, adds a button event at that cycle, asks the server for a new run and continues at the same cycle. Because every run starts from reset and is deterministic, everything before the press is identical.
 
+**Why does the next box wait when a box is picked?**
+The picked box is in the gripper but still at the stop, so the stop stays occupied until the arm has lifted it (about 38 units, more than a box is high). Before, the next box moved in at once and passed through it.
+
+**Why does the belt texture move left?**
+Boxes on both belts travel to the left. The belt surface is a plane whose texture axis u points along +x, and a growing texture offset moves the stripes toward -x. A test takes two screenshots one belt step apart and checks the shift.
+
 **Why does the arm move for only 42 % of the time?**
 The processor spends about 1,000 clock cycles per waypoint on checking the four angles and sending the targets. A faster servo would lower the share even more, a slower one raises it. (Measured, `docs/report_data.md`.)
 

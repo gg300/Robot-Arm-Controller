@@ -189,6 +189,70 @@ class WorldModelTests(ConveyorCase):
                 self.assertNotIn(word, text, "%s mentions %s" % (name, word))
 
 
+class CollisionTests(ConveyorCase):
+    """When the arm takes the box at the stop, the next box must not move into its place before the picked box has
+    been lifted away (it used to pass right through it)."""
+
+    LIFT = 8                  # same as LIFT_CLEAR in tb/main_tb.v
+
+    @classmethod
+    def arm(cls, trace, cycle):
+        return tuple(cls.value_at(trace, n, cycle) for n in ("base", "shoulder", "elbow"))
+
+    def pick_cycles(self):
+        return self.transitions(self.base, CARRIED)
+
+    def test_no_box_comes_closer_than_a_box_length_to_the_picked_box_that_is_still_down(self):
+        pick_pose = (45, 100, 60)
+        checked = 0
+        cycles = sorted({e["c"] for e in self.base["events"] if e["s"].startswith("cv") or e["s"] in ("shoulder", "elbow", "base")})
+        for c in cycles:
+            slots = self.slots_at(self.base, c)
+            if not any(st == CARRIED for st, _ in slots):
+                continue
+            b, s, e = self.arm(self.base, c)
+            still_down = abs(s - pick_pose[1]) <= self.LIFT and abs(e - pick_pose[2]) <= self.LIFT and abs(b - pick_pose[0]) <= 20
+            if not still_down:
+                continue
+            checked += 1
+            right = [p for st, p in slots if st == RIGHT]
+            # the picked box still occupies the stop: nothing may be closer than GAP to it
+            self.assertTrue(all(p <= D_PICK - GAP for p in right), "cycle %d: right belt boxes at %s while the picked box is still at the stop" % (c, right))
+        self.assertGreater(checked, 20, "the situation did occur many times in the run")
+
+    def test_the_next_box_arrives_at_the_stop_only_after_the_picked_box_was_lifted(self):
+        picks = self.pick_cycles()
+        self.assertGreaterEqual(len(picks), 3)
+        for pick in picks[:3]:
+            arrivals = sorted(c for i in range(8) for c, v in self.series(self.base, "cv%d_pos" % i) if v == D_PICK and c > pick)
+            lifted = next(c for c in range(pick, pick + 5000) if abs(self.arm(self.base, c)[1] - 100) > self.LIFT or abs(self.arm(self.base, c)[2] - 60) > self.LIFT)
+            self.assertGreater(arrivals[0], lifted, "pick %d: next box at the stop at %d, arm lifted at %d" % (pick, arrivals[0], lifted))
+
+    def test_the_next_box_starts_to_move_up_only_when_the_lift_has_begun(self):
+        for pick in self.pick_cycles()[:3]:
+            moves = sorted(c for i in range(8) for c, v in self.series(self.base, "cv%d_pos" % i) if c > pick and D_PICK - GAP < v <= D_PICK)
+            b, s, e = self.arm(self.base, moves[0])
+            self.assertTrue(abs(s - 100) >= self.LIFT or abs(e - 60) >= self.LIFT, "arm %s when the box moved into the last stretch" % ((b, s, e),))
+
+    def test_boxes_never_overlap_on_the_right_belt_even_with_the_picked_one_counted_at_the_stop(self):
+        cycles = sorted({e["c"] for e in self.base["events"] if e["s"].startswith("cv")})
+        for c in cycles[::2]:
+            slots = self.slots_at(self.base, c)
+            positions = sorted(p for st, p in slots if st == RIGHT)
+            if any(st == CARRIED for st, _ in slots):
+                b, s, e = self.arm(self.base, c)
+                if abs(s - 100) <= self.LIFT and abs(e - 60) <= self.LIFT and abs(b - 45) <= 20:
+                    positions.append(D_PICK)                       # the picked box is still down at the stop
+            positions.sort()
+            for a, b in zip(positions, positions[1:]):
+                self.assertGreaterEqual(b - a, GAP, "cycle %d: %s" % (c, positions))
+
+    def test_the_round_is_still_the_same_every_time(self):
+        z = self.zeros(self.base)
+        for later in z[2:]:
+            self.assertTrue(self.same_state(self.base, z[1], later))
+
+
 class DisturbanceTests(ConveyorCase):
     def carried_interval(self, trace):
         pick = self.transitions(trace, CARRIED)[0]

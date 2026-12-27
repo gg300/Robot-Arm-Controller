@@ -23,7 +23,8 @@
 // not hardware of the processor: there is no register for it and the firmware does not know about it.
 //   * right belt: always running. Boxes queue behind a mechanical stop at the pickup point.
 //     When the front box is taken away the queue moves up and a new box is put on the far end.
-//   * the arm takes the front box when the gripper closes (60) at the pick pose (+-2 degrees)
+//   * the arm takes the front box when the gripper closes (60) at the pick pose (+-2 degrees). The queue waits
+//     for the arm to lift the box clear (shoulder or elbow 8 degrees away from the pick pose) before the next box moves up
 //   * a box released at the place pose lands on the left belt; the left belt is always running
 //     and carries it off the end. A box released anywhere else falls to the floor.
 //
@@ -48,6 +49,8 @@ module main_tb;
     localparam D_PICK  = 260;       // pickup stop, measured from the far end of the right belt
     localparam SPACING = 100;       // a new box is put on the right belt when the last one moved this far
     localparam GAP     = 60;        // boxes queue with this distance between them
+    localparam LIFT_CLEAR = 8;      // degrees the shoulder or elbow must have moved away from the pick pose (about 38 units of lift,
+                                    // more than a box is high) before the next box may move in
     localparam EXIT_V  = 260;       // length of the left belt
     localparam R_DIV   = 4;         // clock cycles per step of the right belt
     localparam L_DIV   = 16;        // clock cycles per step of the left belt
@@ -287,13 +290,17 @@ module main_tb;
     reg near;
 
     // ------------------------------------------------------------------ conveyor world
+    function near_pose_tol(input [15:0] b, input [15:0] sh, input [15:0] el, input [15:0] tol);
+        near_pose_tol = absdiff(pos_base, b) <= tol && absdiff(pos_shoulder, sh) <= tol &&
+                        absdiff(pos_elbow, el) <= tol;
+    endfunction
+
     function near_pose(input [15:0] b, input [15:0] sh, input [15:0] el);
-        near_pose = absdiff(pos_base, b) <= BOX_TOL && absdiff(pos_shoulder, sh) <= BOX_TOL &&
-                    absdiff(pos_elbow, el) <= BOX_TOL;
+        near_pose = near_pose_tol(b, sh, el, BOX_TOL);
     endfunction
 
     integer front_slot, carried_slot, free_slot, ca, cb;
-    reg blocked, spawn_ok, cv_dirty;
+    reg blocked, spawn_ok, cv_dirty, stop_held;
 
     // the queue on the right belt at the start: four boxes, the first one at the pickup stop
     task conveyor_init;
@@ -316,10 +323,14 @@ module main_tb;
             r_cnt = r_cnt + 1;
             if (r_cnt >= R_DIV) begin
                 r_cnt = 0;
+                // The picked box still sits at the stop until the arm has lifted it clear: the queue must not
+                // move into that place, or the next box would pass through the picked one.
+                stop_held = (carried_slot >= 0) && absdiff(pos_shoulder, pick_s) <= LIFT_CLEAR &&
+                            absdiff(pos_elbow, pick_e) <= LIFT_CLEAR && absdiff(pos_base, pick_b) <= 20;
                 for (ca = 0; ca < NSLOT; ca = ca + 1) cs_next[ca] = cs_pos[ca];
                 for (ca = 0; ca < NSLOT; ca = ca + 1) begin
                     if (cs_state[ca] == 1) begin
-                        blocked = (cs_pos[ca] >= D_PICK);
+                        blocked = (cs_pos[ca] >= D_PICK) || (stop_held && (D_PICK - cs_pos[ca]) <= GAP);
                         for (cb = 0; cb < NSLOT; cb = cb + 1)
                             if (cs_state[cb] == 1 && cs_pos[cb] > cs_pos[ca] && (cs_pos[cb] - cs_pos[ca]) <= GAP)
                                 blocked = 1;
