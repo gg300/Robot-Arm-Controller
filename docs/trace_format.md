@@ -14,11 +14,27 @@ Plain text, one event per line, five integers sorted by cycle:
 |------|---------|-----------|
 | 1 | start button level | a0 = 1 pressed, 0 released |
 | 2 | emergency stop button level | a0 = 1 pressed, 0 released |
-| 3 | place the box | a0, a1, a2 = base, shoulder, elbow angle where the box sits |
+| 3 | place the box (table demo) | a0, a1, a2 = base, shoulder, elbow angle where the box sits |
+| 4 | switch the conveyor world on | a0, a1, a2 = base, shoulder, elbow of the PICK pose (the stop at the end of the right belt) |
+| 5 | place pose of the conveyor world | a0, a1, a2 = base, shoulder, elbow of the PLACE pose (start of the left belt) |
 
 Unused arguments are 0. The testbench applies an event in the middle of its cycle, so the hardware sees the new value from the next clock edge.
 
-## Box model (in the testbench)
+## Conveyor world (in the testbench, not hardware)
+
+Only present when the event file has code 4. The conveyors are part of the simulated outside world. They have no register, the firmware does not know about them.
+
+- Right belt: always running (one unit per 4 clock cycles). Boxes queue behind a mechanical stop 260 units from the far end, 60 units apart. When the front box is taken, the queue moves up and a new box is put on the far end. At the start there are four boxes.
+- The arm takes the front box when the gripper is closed (60) and the base, shoulder and elbow are each within 2 degrees of the pick pose.
+- A box in the gripper that is released (gripper below 60) within 2 degrees of the place pose lands at the start of the left belt. Anywhere else it falls to the floor.
+- Left belt: always running (one unit per 16 clock cycles). A box falls off the end after 260 units.
+- The testbench has 8 box slots.
+
+Trace signals: for slot `i` from 0 to 7, `cv<i>_state` (0 free, 1 right belt, 2 in the gripper, 3 left belt, 4 on the floor) and `cv<i>_pos` (units along its belt). The belts themselves are not recorded: they run at a constant speed, so the page moves the stripes with the cycle count. `summary.conveyor` has `enabled`, `picked`, `placed` and `dropped`.
+
+The object sensor input of the arm peripherals is true while a box is in the gripper, or the gripper is at the box at the stop.
+
+## Box model of the table demo (in the testbench)
 
 - The box is picked up when the gripper is closed (60 degrees) and the base, shoulder and elbow are each within 2 degrees of the box position. While carried, the box position follows the arm.
 - The box is dropped when the gripper angle goes below 60. It stays at the arm position at that moment.

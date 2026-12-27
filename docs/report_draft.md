@@ -22,7 +22,8 @@
 
 ## 1. Introduction
 
-The project is a simulated robot arm controller with three layers. A custom 16-bit processor with memory-mapped peripherals is written in Verilog
+The project is a simulated robot arm controller with three layers. The demonstration is a conveyor cell: boxes arrive on a belt on the right, the arm moves each one to a belt on the left, again and again.
+The belts and boxes are part of the simulated world, not of the hardware (`docs/hardware_overview.md`). A custom 16-bit processor with memory-mapped peripherals is written in Verilog
 and simulated with Icarus Verilog. Firmware written in the processor's own assembly language, assembled by our own assembler, picks up a box and puts it down
 somewhere else, and reacts to an emergency stop and to limit switch faults. A web page shows an animated arm, a waypoint editor and an inspector of the processor.
 Nothing runs on real hardware.
@@ -97,6 +98,8 @@ compare, push the result and push the return address back. Draw the stack at fou
 Describe the flow (setup, go home, wait for Start, walk the table with MOVE_TO, go home, loop or stop, fault handling). Explain the data layout (`architecture.md` section 10) and the MOVE_TO convention. Include the
 listing of MOVE_TO. Include the screenshot `docs/img/page_carrying_box.png`.
 (measured: 221 words of code of the 256 available, 3,600 instructions and 14,403 cycles for the default run.)
+
+The conveyor demo (the default of the web page) is the same firmware with a loop flag and five waypoints, see `docs/architecture.md` section 14. Use its numbers from `docs/report_data.md` (round length, arm moving share, boxes per run).
 
 Things to discuss: safety check before any target is written; the two protection layers (software range, hardware limit); recovery from a fault always starts from home; the pause unit (16 clock cycles);
 why the arm moves for only 19 % of the run (the processor spends about 1,000 cycles per waypoint checking angles and sending targets).

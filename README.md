@@ -19,6 +19,10 @@ The test scripts also look for `iverilog` and `vvp` in `~/.local/bin`.
 Then open http://127.0.0.1:5000. It uses Flask from `.venv` or `~/.local/venv-cet` if the system python has none.
 Create the environment once: `python3 -m venv .venv && .venv/bin/pip install -r requirements.txt`.
 
+The page shows only the simulation: a conveyor on the right brings boxes, the arm moves them to the conveyor on the left, again and again.
+The buttons **Processor** (inspector) and **Details** (summary, editor, settings, events) open drawers. Useful address options:
+`/?details=1`, `/?inspector=1`, `/?scenario=table` (the older single-box demo), `/?t=16200` (jump to a cycle and pause), `/?events=start:2600,estop:8800`.
+
 ## Run all tests (one command)
 
     python3 run_tests.py
@@ -45,4 +49,4 @@ Prints a one-page summary and writes `docs/instruction_coverage.md`. Exit code 0
 | `server/` | Flask server (`app.py`) |
 | `web/` | The web page: `index.html`, `style.css`, `js/` (plain ES modules, no build step) |
 | `tests/` | Assembler and trace tests, `tests/asm/` instruction tests, `tests/system/` programs on the real peripherals, `tests/examples/` the example programs of the report, `tests/js/` page logic tests (Node) |
-| `docs/` | Requirements, architecture notes, trace format, bug log, instruction coverage, `demo_script.md`, `report_draft.md`, `report_data.md`, `quiz_prep.md`, `cross_review.md`, screenshots in `img/` |
+| `docs/` | Requirements, architecture notes, `hardware_overview.md`, trace format, bug log, instruction coverage, `demo_script.md`, `report_draft.md`, `report_data.md`, `quiz_prep.md`, `cross_review.md`, screenshots in `img/` |

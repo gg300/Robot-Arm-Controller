@@ -15,6 +15,8 @@ ROOT = toolchain.ROOT
 EV_START = 1       # a0: 1 pressed, 0 released
 EV_ESTOP = 2       # a0: 1 pressed, 0 released
 EV_BOX = 3         # a0, a1, a2: base, shoulder, elbow angle of the box position
+EV_CONVEYOR = 4    # a0, a1, a2: pick pose; switches the conveyor world on
+EV_PLACE = 5       # a0, a1, a2: place pose (start of the left belt)
 
 
 class SimulationError(Exception):

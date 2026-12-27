@@ -16,6 +16,8 @@ export class Clock {
     this.cycle = 0;
     this.playing = false;
     this.speedIndex = DEFAULT_SPEED_INDEX;
+    this.loop = null;          // {start, end}: when the end is reached the clock jumps back to the start
+    this.loops = 0;            // how many times it has jumped back
   }
 
   get speed() {
@@ -26,10 +28,17 @@ export class Clock {
     return CYCLES_PER_SECOND * this.speed;
   }
 
-  load(total) {
+  load(total, loop = null) {
     this.total = total;
     this.cycle = 0;
     this.playing = false;
+    this.loop = loop;
+    this.loops = 0;
+  }
+
+  // Time since the start including the repeats: belts and counters go on smoothly across a repeat
+  elapsed() {
+    return this.loop ? this.cycle + this.loops * (this.loop.end - this.loop.start) : this.cycle;
   }
 
   setSpeedIndex(i) {
@@ -47,16 +56,25 @@ export class Clock {
 
   restart() {
     this.cycle = 0;
+    this.loops = 0;
   }
 
   seek(cycle) {
     this.cycle = Math.max(0, Math.min(this.total, cycle));
+    this.loops = 0;
   }
 
   // move forward by `seconds` of screen time while playing
   advance(seconds) {
     if (!this.playing) return;
     this.cycle += seconds * this.cyclesPerSecond;
+    if (this.loop && this.cycle >= this.loop.end) {
+      const length = this.loop.end - this.loop.start;
+      const over = this.cycle - this.loop.end;
+      this.loops += 1 + Math.floor(over / length);
+      this.cycle = this.loop.start + (over % length);
+      return;
+    }
     if (this.cycle >= this.total) {
       this.cycle = this.total;
       this.playing = false;
@@ -69,6 +87,11 @@ export function scaleText(speed) {
   const cycles = CYCLES_PER_SECOND * speed;
   const microseconds = (cycles * CLOCK_PERIOD_NS) / 1000;
   return `1 s on screen = ${formatNumber(cycles)} clock cycles = ${formatNumber(microseconds)} µs of processor time (10 ns clock)`;
+}
+
+// short form for the control bar
+export function scaleShort(speed) {
+  return `1 s = ${formatNumber(CYCLES_PER_SECOND * speed)} clock cycles`;
 }
 
 export function cyclesToMicroseconds(cycles) {

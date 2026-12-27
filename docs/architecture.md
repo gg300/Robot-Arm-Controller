@@ -300,9 +300,21 @@ Errors are always `{"error": {"stage": ..., "messages": [...]}}`: 400 validation
 
 Test count: 31 tests in `tests/test_server.py` (needs Flask).
 
+## 14. The conveyor demo
+
+The default demo: boxes arrive on a conveyor belt on the right, the arm moves each one to a conveyor belt on the left, again and again. See `docs/hardware_overview.md` for what is hardware and what is not.
+
+- **No new hardware.** The conveyors are part of the simulated outside world in `tb/main_tb.v`, like the box of the table demo. There is no belt register and no sensor in `rtl/`, and the firmware is not changed: it already repeats its table when the loop flag is set. A test (`test_the_hardware_has_no_conveyor_registers`) fails if the words belt, conveyor or pickup appear in the hardware files.
+- **The loop.** Five waypoints (go to the box with the gripper open, close, lift and swing to the left, lower, open), the firmware loop flag on. One round takes 10,988 to 11,020 cycles (the servo timer runs freely, so rounds differ by up to 32 cycles).
+- **Servo speed.** 12 clock cycles per degree, so the arm moves for 44 % of the time (at 4 cycles per degree: 23 %).
+- **Simulating for ever.** The server stays stateless, so a run is always a finite trace of 28,000 cycles (three round ends, 2,800 signal changes, 1.2 s to simulate). Every round after the first starts and ends in the same state, because the right belt supplies a new box in much less time than a round. The page therefore repeats one complete round of the real trace. A test checks that the state at the end of every round equals the state at the end of the previous one (the left belt may differ by one unit, which is one pixel). The repeat is only used when the run ends at its cycle limit, after the last button event (and after an emergency stop and recovery, when three round ends follow). This is a replay, not a live stream, and the page says so (the loop chip and a note in the details).
+- **Emergency stop in the demo.** The button pauses the playback at the current cycle, adds the stop at that cycle, runs the simulation again and continues at the same cycle. A run is deterministic, so everything before the stop is unchanged and the arm freezes at that moment. The firmware shows the fault, then the button turns into "Release and restart", which adds the release and a start press, and the loop continues. A box in the gripper at the stop is dropped when the recovery opens the gripper away from the left belt, and stays on the floor.
+
 ## 13. Web page (web/)
 
 Plain HTML, CSS and JavaScript modules, no build step, no external resources (works offline). Dark theme, large text and strong colours for a projector.
+
+**Default view: only the simulation.** The scene fills the window. On top of it: a box counter, a small "repeating one round" note, two buttons (**Processor** and **Details**) and a slim bar with restart, play and pause, the speed slider, the time scale and the emergency stop button. The status lights are a signal tower drawn on the machine (red fault, amber buzzer, green running). Everything else is in two drawers that slide in: **Processor** (registers, flags, the executing instruction and the highlighted firmware source) and **Details** (scenario choice, run summary, stepping and timeline, all status lights, waypoint editor, settings, button events). Escape closes a drawer.
 
 | File | Role |
 |------|------|

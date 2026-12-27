@@ -100,6 +100,26 @@ Fault LED and buzzer on, motors off. The firmware waits until the stop button is
 **Why is there a software safety check as well as a hardware limit?**
 Two independent layers. The software check refuses a bad waypoint before anything moves. The hardware limit protects even if the software is wrong. The tests trigger each one separately.
 
+## The conveyor demo and the hardware
+
+**Is the conveyor hardware?**
+No. The conveyor belts and the boxes are part of the simulated world around the robot, written in the testbench (`tb/main_tb.v`), like the single box of the first demo. There is no belt register and no belt sensor in the processor or the peripherals,
+and the firmware does not know about them. A test fails if the words belt, conveyor or pickup appear in the hardware files.
+
+**How does the arm know that a box is there?**
+It does not. The firmware repeats the same five waypoints. The world model decides what happens: a box is taken when the gripper closes at the end of the right belt, it lands on the left belt when the gripper opens above it.
+(The arm peripherals do have an object sensor, true when the gripper is closed and a box is in it, but this firmware does not use it.)
+
+**The simulation is finite, how does it run for ever?**
+The server is stateless, so a run is a finite trace from reset (28,000 cycles). After the first round every round is the same, because the right belt delivers the next box long before the arm is back. The page repeats one complete round of the real trace.
+It is a replay, not a live stream. A test checks that the end of one round equals the start of the next.
+
+**What happens when you press the emergency stop button on the page?**
+The page pauses at the current cycle, adds a button event at that cycle, asks the server for a new run and continues at the same cycle. Because every run starts from reset and is deterministic, everything before the press is identical.
+
+**Why does the arm move for only 44 % of the time?**
+The processor spends about 1,000 clock cycles per waypoint on checking the four angles and sending the targets. A faster servo would lower the share even more, a slower one raises it. (Measured, `docs/report_data.md`.)
+
 ## Testing
 
 **How do you know the instructions are correct?**

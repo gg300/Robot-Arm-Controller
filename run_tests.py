@@ -103,8 +103,8 @@ def main():
         lines.append(("%-28s" % name, "%d checks" % (passed + failed), ok))
         all_ok &= ok
 
-    print("== 2. Python tests (assembler, trace, firmware scenarios)")
-    for module_name in ("test_assembler", "test_trace", "test_scenarios"):
+    print("== 2. Python tests (assembler, trace, firmware scenarios, conveyor world)")
+    for module_name in ("test_assembler", "test_trace", "test_scenarios", "test_conveyor"):
         passed, failed = run_unittest_module(module_name)
         ok = failed == 0 and passed > 0
         lines.append(("%-28s" % (module_name + ".py"), "%d tests" % (passed + failed), ok))

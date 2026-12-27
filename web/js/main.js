@@ -1,29 +1,33 @@
 // Connects the pieces: model (what the user edits), server (runs the simulation), trace (what
 // happened), clock (playback), scene and inspector (what is drawn).
+//
+// By default the page shows only the simulation. The processor inspector and the details (summary,
+// waypoints, settings, events, status lights) are in two drawers that the user can open.
 import * as api from "./api.js";
 import * as model from "./model.js";
 import { TraceView } from "./trace.js";
-import { Clock, SPEEDS, scaleText, cyclesToMicroseconds } from "./clock.js";
+import { Clock, scaleText, scaleShort, cyclesToMicroseconds } from "./clock.js";
 import { Scene } from "./scene.js";
 import { Inspector } from "./inspector.js";
 import { renderWaypoints, highlightWaypoints, renderEvents } from "./editor.js";
 import { describeRun } from "./summary.js";
 
 const $ = (id) => document.getElementById(id);
-const params = new URLSearchParams(location.search);     // ?autorun=1&t=7000 is used for screenshots
+const params = new URLSearchParams(location.search);     // ?t=6500&details=1 ... used for screenshots and demos
 
 const state = {
-  defaults: null,        // the default scenario from the server
+  defaults: null,        // the default scenario of the selected kind
   model: null,           // what the user edits
   view: null,            // TraceView of the last run (null before the first run)
   ran: false,
+  busy: false,
   dragging: false,
 };
 const clock = new Clock(0);
 const scene = new Scene($("scene"));
 const inspector = new Inspector();
 
-// ------------------------------------------------------------------ status lights
+// ------------------------------------------------------------------ status lights (in the details drawer)
 const LIGHTS = [
   ["run", "Run LED", "green", (l) => l.run],
   ["fault", "Fault LED", "red", (l) => l.fault],
@@ -57,6 +61,28 @@ function updateLights(lights) {
   for (const [id, , , get] of LIGHTS) $("light-" + id).classList.toggle("on", !!get(lights));
 }
 
+// ------------------------------------------------------------------ drawers
+const drawers = { btnInspector: "inspectorDrawer", btnDetails: "detailsDrawer" };
+
+function setDrawer(id, open) {
+  for (const [button, drawer] of Object.entries(drawers)) {
+    const isThis = drawer === id;
+    $(drawer).classList.toggle("open", isThis && open);
+    $(button).setAttribute("aria-expanded", String(isThis && open));
+  }
+  if (open && id === "inspectorDrawer" && state.view) draw(0, true);
+}
+
+function bindDrawers() {
+  for (const [button, drawer] of Object.entries(drawers)) {
+    $(button).addEventListener("click", () => setDrawer(drawer, !$(drawer).classList.contains("open")));
+  }
+  document.querySelectorAll("[data-close]").forEach((b) => b.addEventListener("click", () => setDrawer(b.dataset.close, false)));
+  document.addEventListener("keydown", (e) => { if (e.key === "Escape") setDrawer("", false); });
+}
+
+const inspectorOpen = () => $("inspectorDrawer").classList.contains("open");
+
 // ------------------------------------------------------------------ editing
 function markChanged() {
   if (state.ran) $("dirty").hidden = false;
@@ -77,7 +103,6 @@ function rerenderEvents() {
   });
 }
 
-// settings inputs <-> model fields
 const SETTINGS = [
   ["setLoop", (m) => m.loop, (m, v) => { m.loop = v; }, "checkbox"],
   ["setDiv", (m) => m.motion_div, (m, v) => { m.motion_div = v; }],
@@ -101,6 +126,7 @@ function loadSettingsIntoForm() {
     if (type === "checkbox") input.checked = !!value;
     else input.value = value === undefined || value === null ? "" : value;
   }
+  $("tableSettings").hidden = !!state.model.conveyor;     // box and target only exist in the table demo
 }
 
 function bindSettings() {
@@ -184,25 +210,38 @@ function renderSummary(trace, scenario) {
     stat("Final pose", `${f.base}, ${f.shoulder}, ${f.elbow}, ${f.grip}`),
   );
   box.appendChild(stats);
+  const note = $("snapNote");
   if (h.snapshots_dropped > 0) {
-    const note = $("snapNote");
     note.hidden = false;
     note.textContent = `The inspector shows the first ${trace.snapshots.length.toLocaleString("en-US")} of ${h.instructions.toLocaleString("en-US")} instructions (file size limit).`;
   } else {
-    $("snapNote").hidden = true;
+    note.hidden = true;
   }
 }
 
 // ------------------------------------------------------------------ running a scenario
-async function run() {
+// resumeAt: after the run, continue the playback at this cycle (used by the emergency stop button:
+// a run always starts from reset and is deterministic, so everything before the new event is unchanged).
+async function run({ resumeAt = null } = {}) {
+  if (state.busy) return;
+  state.busy = true;
   const button = $("runBtn");
   button.disabled = true;
   button.textContent = "Simulating…";
+  $("btnEstop").disabled = true;
+  $("btnRelease").disabled = true;
+  $("sceneEmpty").textContent = "Simulating…";
+  $("sceneEmpty").hidden = false;
   const result = await api.runScenario(model.toRequest(state.model));
+  state.busy = false;
   button.disabled = false;
   button.textContent = "Run simulation";
+  $("btnEstop").disabled = false;
+  $("btnRelease").disabled = false;
 
   if (!result.ok) {
+    $("sceneEmpty").hidden = !!state.view;
+    $("sceneEmpty").textContent = "The simulation could not run";
     showError(result.error);
     return;
   }
@@ -213,23 +252,36 @@ async function run() {
   $("dirty").hidden = true;
   $("sceneEmpty").hidden = true;
   scene.configure(scenario);
-  clock.load(state.view.total);
+  const loop = state.view.loopWindow();
+  clock.load(state.view.total, loop);
   $("timeline").max = String(state.view.total);
+  $("counter").hidden = !state.view.hasConveyor;
+  $("loopChip").hidden = !loop;
+  $("loopNote").hidden = !loop;
   renderSummary(trace, scenario);
   lastFault = false;
   draw(0, true);
-  if (params.has("t")) {                 // used by screenshots: jump to a cycle and stay there
+  if (resumeAt !== null) {
+    clock.seek(Math.min(resumeAt, state.view.total));
+    clock.play();
+  } else if (params.has("t")) {           // used by screenshots and tests: jump to a cycle (and play on with &play=1)
     clock.seek(Number(params.get("t")));
-    draw(0, true);
+    if (params.get("play") === "1") clock.play();
   } else {
     clock.play();
   }
+  draw(0, true);
   updatePlayButton();
+  // used by the browser tests: press one button of the page once, after the first run (?autopress=btnEstop)
+  if (params.has("autopress") && !state.pressed) {
+    state.pressed = true;
+    setTimeout(() => $(params.get("autopress")).click(), 50);
+  }
 }
 
 // ------------------------------------------------------------------ drawing every frame
 let lastFault = false;
-let lastInspector = 0;
+let lastSlow = 0;
 
 function draw(dt, snap) {
   if (!state.view) return;
@@ -237,40 +289,42 @@ function draw(dt, snap) {
   const cycle = Math.floor(clock.cycle);
   const s = view.state(cycle);
 
-  scene.update(s, dt, snap);
-  updateLights(s.lights);
+  scene.update(s, dt, snap, clock.elapsed());
+  scene.svg.dataset.cycle = String(cycle);
 
-  // fault look: red glow while a fault is shown, and one shake when it starts
-  const fault = s.lights.fault || s.lights.estop || Object.values(s.lights.limits).some(Boolean);
+  // box counter: counts across the repeats too
+  if (view.hasConveyor) {
+    let placed = view.placedCount(cycle);
+    if (clock.loop) placed += clock.loops * (view.placedCount(clock.loop.end) - view.placedCount(clock.loop.start));
+    $("countNum").textContent = String(placed);
+  }
+
+  // fault look: red glow, banner and one shake when a fault starts. The emergency stop button turns into "release".
+  const lim = Object.values(s.lights.limits).some(Boolean);
+  const fault = s.lights.fault || s.lights.estop || lim;
   const wrap = $("sceneWrap");
   wrap.classList.toggle("fault", fault);
   $("faultBanner").hidden = !fault;
-  if (fault) {
-    const limit = Object.values(s.lights.limits).some(Boolean);
-    $("faultBanner").textContent = s.lights.estop ? "EMERGENCY STOP" : limit ? "LIMIT SWITCH" : "FAULT";
-  }
+  if (fault) $("faultBanner").textContent = s.lights.estop ? "EMERGENCY STOP" : lim ? "LIMIT SWITCH" : "FAULT";
   if (fault && !lastFault) {
     wrap.classList.remove("shake");
     void wrap.offsetWidth;                // restart the animation
     wrap.classList.add("shake");
   }
   lastFault = fault;
+  $("btnEstop").hidden = fault;
+  $("btnRelease").hidden = !fault;
 
-  // progress through the waypoint table, from the firmware's progress reports
-  highlightWaypoints($("wpBody"), s.progress, cycle < view.total);
-
-  // time display and timeline
-  const us = cyclesToMicroseconds(cycle).toLocaleString("en-US", { maximumFractionDigits: 1 });
-  $("timeText").textContent = `cycle ${cycle.toLocaleString("en-US")} / ${view.total.toLocaleString("en-US")}  (${us} µs)`;
+  // the rest is only needed when a drawer is open, and is refreshed at most every 50 ms
+  const now = performance.now();
+  if (!(snap || now - lastSlow > 50)) return;
+  lastSlow = now;
+  $("timeText").textContent = `cycle ${cycle.toLocaleString("en-US")} / ${view.total.toLocaleString("en-US")}  (${cyclesToMicroseconds(cycle).toLocaleString("en-US", { maximumFractionDigits: 1 })} µs)`;
   $("nowCycle").textContent = `cycle ${cycle.toLocaleString("en-US")}`;
   if (!state.dragging) $("timeline").value = String(cycle);
-
-  // the inspector changes many times a second at high speed, so it is refreshed at most every 50 ms
-  const now = performance.now();
-  if (snap || now - lastInspector > 50) {
-    inspector.update(s.processor, view, now, snap);
-    lastInspector = now;
-  }
+  updateLights(s.lights);
+  highlightWaypoints($("wpBody"), s.progress, cycle < view.total);
+  if (inspectorOpen()) inspector.update(s.processor, view, now, snap);
 }
 
 let lastTime = null;
@@ -284,14 +338,15 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 
-// ------------------------------------------------------------------ playback buttons
+// ------------------------------------------------------------------ playback
 function updatePlayButton() {
   $("playBtn").textContent = clock.playing ? "⏸ Pause" : "▶ Play";
 }
 
 function updateSpeedText() {
   $("speedText").textContent = clock.speed + "×";
-  $("scaleText").textContent = scaleText(clock.speed);
+  $("scaleText").textContent = scaleShort(clock.speed);
+  $("scaleFull").textContent = scaleText(clock.speed);
 }
 
 function bindPlayback() {
@@ -333,12 +388,46 @@ function bindPlayback() {
 }
 
 // ------------------------------------------------------------------ buttons and events
-function bindEvents() {
-  const add = (type) => () => {
-    state.model.events = model.addEvent(state.model.events, type, clock.cycle);
-    rerenderEvents();
-    markChanged();
-  };
+// A run needs room after the last event: at least two more rounds so that a round can be repeated.
+const ROOM_AFTER_EVENT = 36000;
+
+function addButtonEvent(type, cycle) {
+  state.model.events = model.addEvent(state.model.events, type, cycle);
+  rerenderEvents();
+}
+
+async function pressEmergencyStop() {
+  if (!state.view || state.busy) return;
+  const cycle = Math.floor(clock.cycle);
+  clock.pause();
+  updatePlayButton();
+  addButtonEvent("estop", cycle);
+  state.model.max_cycles = Math.max(state.model.max_cycles, cycle + 4000);
+  await run({ resumeAt: cycle });
+}
+
+async function releaseAndRestart() {
+  if (!state.view || state.busy) return;
+  const cycle = Math.floor(clock.cycle);
+  clock.pause();
+  updatePlayButton();
+  addButtonEvent("release", cycle + 200);
+  addButtonEvent("start", cycle + 1000);
+  state.model.max_cycles = Math.min(500000, Math.max(state.model.max_cycles, cycle + 1000 + ROOM_AFTER_EVENT));
+  await run({ resumeAt: cycle });
+}
+
+async function loadKind(kind) {
+  const result = await api.getDefault(kind);
+  if (!result.ok) { showError(result.error); return false; }
+  state.defaults = result.data;
+  useModel(model.fromScenario(result.data));
+  $("scenarioKind").value = kind;
+  return true;
+}
+
+function bindButtons() {
+  const add = (type) => () => { addButtonEvent(type, clock.cycle); markChanged(); };
   $("evStart").addEventListener("click", add("start"));
   $("evEstop").addEventListener("click", add("estop"));
   $("evRelease").addEventListener("click", add("release"));
@@ -351,7 +440,13 @@ function bindEvents() {
     useModel(model.fromScenario(state.defaults));
     markChanged();
   });
-  $("runBtn").addEventListener("click", run);
+  $("scenarioKind").addEventListener("change", async (e) => {
+    if (await loadKind(e.target.value)) run();
+  });
+  $("runBtn").addEventListener("click", () => run());
+  $("btnEstop").addEventListener("click", pressEmergencyStop);
+  $("btnRelease").addEventListener("click", releaseAndRestart);
+  $("errorClose").addEventListener("click", hideError);
 }
 
 // ------------------------------------------------------------------ start
@@ -360,25 +455,27 @@ async function init() {
   clock.setSpeedIndex(params.has("speed") ? Number(params.get("speed")) : clock.speedIndex);
   $("speed").value = String(clock.speedIndex);
   updateSpeedText();
+  bindDrawers();
   bindPlayback();
-  bindEvents();
+  bindButtons();
   bindSettings();
 
-  const [def, fw] = await Promise.all([api.getDefault(), api.getFirmware()]);
-  if (!def.ok) { showError(def.error); return; }
-  state.defaults = def.data;
-  useModel(model.fromScenario(def.data));
-  if (params.has("events")) {                // e.g. ?events=start:2000,estop:3800,release:5000  (demo shortcut)
+  const kind = params.get("scenario") === "table" ? "table" : "conveyor";
+  const [ok, fw] = await Promise.all([loadKind(kind), api.getFirmware()]);
+  if (!ok) { $("sceneEmpty").textContent = "The simulation could not start"; return; }
+  if (params.has("events")) {                // e.g. ?events=start:2600,estop:6000   (demo shortcut)
     state.model.events = params.get("events").split(",").filter(Boolean)
       .map((item) => { const [type, cycle] = item.split(":"); return { type, cycle: Number(cycle) }; });
     rerenderEvents();
   }
-  scene.configure(def.data);
+  scene.configure(state.defaults);
   if (fw.ok) inspector.setSource(fw.data.source); else showError(fw.error);
   inspector.clear();
+  if (params.get("inspector") === "1") setDrawer("inspectorDrawer", true);
+  if (params.get("details") === "1") setDrawer("detailsDrawer", true);
 
   requestAnimationFrame(frame);
-  if (params.has("autorun")) run();
+  if (params.get("autorun") !== "0") run();      // the simulation starts by itself
 }
 
 init();

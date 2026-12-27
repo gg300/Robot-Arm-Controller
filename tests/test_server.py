@@ -61,10 +61,25 @@ class PageAndInfoTests(ServerTestCase):
     def test_health(self):
         self.assertEqual(self.client.get("/api/health").get_json(), {"ok": True})
 
-    def test_default_scenario_is_valid(self):
+    def test_default_scenario_is_the_conveyor_demo(self):
         data = self.client.get("/api/default").get_json()
-        self.assertEqual(len(data["waypoints"]), 8)
+        self.assertEqual(len(data["waypoints"]), 5)
+        self.assertTrue(data["loop"])
+        self.assertIsNotNone(data["conveyor"])
         sc.validate(data)
+
+    def test_table_demo_is_still_available(self):
+        data = self.client.get("/api/default?mode=table").get_json()
+        self.assertEqual(len(data["waypoints"]), 8)
+        self.assertIsNone(data["conveyor"])
+        sc.validate(data)
+
+    def test_the_conveyor_demo_runs_through_the_server(self):
+        r = self.post(self.client.get("/api/default").get_json())
+        self.assertEqual(r.status_code, 200)
+        trace = r.get_json()["trace"]
+        self.assertEqual(trace["summary"]["conveyor"]["enabled"], 1)
+        self.assertGreaterEqual(trace["summary"]["conveyor"]["placed"], 2)
 
     def test_firmware_source_and_map(self):
         data = self.client.get("/api/firmware").get_json()

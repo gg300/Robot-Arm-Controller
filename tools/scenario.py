@@ -10,7 +10,9 @@ A scenario is a dictionary (JSON from the browser):
       "motion_div": 4,                    # clock cycles per degree of joint motion (optional)
       "hw_range": [0, 180],               # hardware safe range written to the peripheral (optional)
       "sw_range": [0, 180],               # range the firmware checks before every move (optional)
-      "box": {"base": 45, "shoulder": 100, "elbow": 60},     # where the box sits (optional)
+      "box": {"base": 45, "shoulder": 100, "elbow": 60},     # where the box sits (optional, table demo)
+      "conveyor": {"pick": {"base": 45, "shoulder": 100, "elbow": 60},     # conveyor demo (optional): the arm takes
+                   "place": {"base": 135, "shoulder": 100, "elbow": 60}},  # boxes from the right belt to the left belt
       "target": {"base": 135, "shoulder": 100, "elbow": 60}, # target zone, only used to judge the result (optional)
       "events": [ {"cycle": 2000, "type": "start"}, {"cycle": 5000, "type": "estop"},
                   {"cycle": 6000, "type": "release"} ],
@@ -51,6 +53,8 @@ DEFAULT_START_PRESS = 200
 DEFAULT_HOME = {"base": 90, "shoulder": 30, "elbow": 90, "grip": 0}
 DEFAULT_BOX = {"base": 45, "shoulder": 100, "elbow": 60}
 DEFAULT_TARGET = {"base": 135, "shoulder": 100, "elbow": 60}      # where the box should end up
+CONVEYOR_PICK = {"base": 45, "shoulder": 100, "elbow": 60}        # end of the right belt
+CONVEYOR_PLACE = {"base": 135, "shoulder": 100, "elbow": 60}      # start of the left belt
 DEFAULT_WAYPOINTS = [
     {"base": 45,  "shoulder": 60,  "elbow": 90, "grip": 0,  "pause": 5},
     {"base": 45,  "shoulder": 100, "elbow": 60, "grip": 0,  "pause": 5},
@@ -60,6 +64,17 @@ DEFAULT_WAYPOINTS = [
     {"base": 135, "shoulder": 100, "elbow": 60, "grip": 60, "pause": 5},
     {"base": 135, "shoulder": 100, "elbow": 60, "grip": 0,  "pause": 10},
     {"base": 135, "shoulder": 60,  "elbow": 90, "grip": 0,  "pause": 5},
+]
+
+
+# The conveyor demo: take a box from the right belt, put it on the left belt, again and again.
+# Five waypoints. The firmware repeats them because "loop" is on.
+CONVEYOR_WAYPOINTS = [
+    {"base": 45,  "shoulder": 100, "elbow": 60, "grip": 0,  "pause": 0},    # above the box at the end of the right belt
+    {"base": 45,  "shoulder": 100, "elbow": 60, "grip": 60, "pause": 4},    # close the gripper: the box is taken
+    {"base": 135, "shoulder": 60,  "elbow": 90, "grip": 60, "pause": 0},    # lift and swing to the left
+    {"base": 135, "shoulder": 100, "elbow": 60, "grip": 60, "pause": 0},    # lower to the left belt
+    {"base": 135, "shoulder": 100, "elbow": 60, "grip": 0,  "pause": 4},    # open: the box lands on the left belt
 ]
 
 
@@ -83,8 +98,28 @@ def default_scenario():
         "sw_range": [0, 180],
         "box": dict(DEFAULT_BOX),
         "target": dict(DEFAULT_TARGET),
+        "conveyor": None,
         "events": [{"cycle": 2000, "type": "start"}],
         "max_cycles": 100000,
+    }
+
+
+def demo_scenario():
+    """The conveyor demo shown by the web page: boxes arrive on the right belt, the arm moves each one to the
+    left belt, forever (the firmware loops). The simulation runs a few rounds and the page repeats one round."""
+    return {
+        "name": "conveyor",
+        "waypoints": [dict(w) for w in CONVEYOR_WAYPOINTS],
+        "loop": True,
+        "home": dict(DEFAULT_HOME),
+        "motion_div": 12,
+        "hw_range": [0, 180],
+        "sw_range": [0, 180],
+        "box": None,
+        "target": None,
+        "conveyor": {"pick": dict(CONVEYOR_PICK), "place": dict(CONVEYOR_PLACE)},
+        "events": [{"cycle": 2600, "type": "start"}],
+        "max_cycles": 28000,
     }
 
 
@@ -158,6 +193,19 @@ def validate(scenario):
             out["box"][key] = get_int(box if isinstance(box, dict) else {}, key, "box %s" % key, 0, 180,
                                       DEFAULT_BOX[key])
 
+    # ---- conveyor world (the pick pose is the end of the right belt, the place pose the start of the left belt) ----
+    conveyor = scenario.get("conveyor", None)
+    if conveyor is None:
+        out["conveyor"] = None
+    else:
+        out["conveyor"] = {}
+        for part, defaults in (("pick", CONVEYOR_PICK), ("place", CONVEYOR_PLACE)):
+            pose = conveyor.get(part, defaults) if isinstance(conveyor, dict) else defaults
+            out["conveyor"][part] = {}
+            for key in ("base", "shoulder", "elbow"):
+                out["conveyor"][part][key] = get_int(pose if isinstance(pose, dict) else {}, key,
+                                                     "conveyor %s %s" % (part, key), 0, 180, defaults[key])
+
     # ---- target zone (not used by the simulation, the page compares the final box position with it) ----
     target = scenario.get("target", d["target"])
     if target is None:
@@ -199,6 +247,10 @@ def validate(scenario):
 def simulator_events(scenario):
     """Convert a validated scenario to the (cycle, code, a0, a1, a2) tuples of the testbench."""
     evs = []
+    if scenario.get("conveyor"):
+        p, q = scenario["conveyor"]["pick"], scenario["conveyor"]["place"]
+        evs.append((0, simulate.EV_CONVEYOR, p["base"], p["shoulder"], p["elbow"]))
+        evs.append((0, simulate.EV_PLACE, q["base"], q["shoulder"], q["elbow"]))
     if scenario["box"] is not None:
         b = scenario["box"]
         evs.append((0, simulate.EV_BOX, b["base"], b["shoulder"], b["elbow"]))

@@ -57,6 +57,7 @@ export function toRequest(model) {
     home: { ...model.home },
     box: model.box ? { ...model.box } : null,
     target: model.target ? { ...model.target } : null,
+    conveyor: model.conveyor ? { pick: { ...model.conveyor.pick }, place: { ...model.conveyor.place } } : null,
     events: model.events.map((e) => ({ ...e })),
     max_cycles: model.max_cycles,
   };
@@ -76,6 +77,7 @@ export function fromScenario(s) {
     home: { ...s.home },
     box: s.box ? { ...s.box } : null,
     target: s.target ? { ...s.target } : null,
+    conveyor: s.conveyor ? { pick: { ...s.conveyor.pick }, place: { ...s.conveyor.place } } : null,
     events: s.events.map((e) => ({ ...e })),
     max_cycles: s.max_cycles,
   };

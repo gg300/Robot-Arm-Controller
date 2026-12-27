@@ -18,6 +18,19 @@ export function describeRun(trace, scenario) {
   const final = trace.summary.final;
   const details = [];
 
+  // the conveyor demo: it runs until the cycle limit, so "timeout" is the normal end
+  if (scenario.conveyor && trace.summary.conveyor && trace.summary.conveyor.enabled) {
+    const c = trace.summary.conveyor;
+    if (result === "timeout") {
+      if (c.dropped > 0) {
+        return { status: "warn", title: `${c.placed} boxes moved, ${c.dropped} dropped on the floor`,
+                 details: ["A box fell because the gripper opened away from the left belt (for example after an emergency stop)."] };
+      }
+      return { status: "pass", title: `Conveyor running: ${c.placed} boxes moved to the left belt`,
+               details: ["The firmware repeats the same five moves. The page repeats one round of the simulation."] };
+    }
+  }
+
   if (result === "completed") {
     if (!box.present) {
       return { status: "pass", title: "Run completed", details: ["The firmware finished the table and returned home."] };

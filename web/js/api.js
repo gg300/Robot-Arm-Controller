@@ -21,7 +21,7 @@ async function request(url, options) {
   return { ok: true, data: body };
 }
 
-export const getDefault = () => request("/api/default");
+export const getDefault = (kind = "conveyor") => request("/api/default" + (kind === "table" ? "?mode=table" : ""));
 export const getFirmware = () => request("/api/firmware");
 export const runScenario = (scenario) =>
   request("/api/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(scenario) });

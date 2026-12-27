@@ -16,6 +16,16 @@
 //   code 1  start button level      a0 = 0 released, 1 pressed
 //   code 2  emergency stop level    a0 = 0 released, 1 pressed
 //   code 3  place the box           a0 = base, a1 = shoulder, a2 = elbow angle of its position
+//   code 4  conveyor world on       a0, a1, a2 = base, shoulder, elbow of the PICK pose (end of the right belt)
+//   code 5  place pose              a0, a1, a2 = base, shoulder, elbow of the PLACE pose (start of the left belt)
+//
+// Conveyor world (only when code 4 is given). It is part of the simulated OUTSIDE WORLD, like the box,
+// not hardware of the processor: there is no register for it and the firmware does not know about it.
+//   * right belt: always running. Boxes queue behind a mechanical stop at the pickup point.
+//     When the front box is taken away the queue moves up and a new box is put on the far end.
+//   * the arm takes the front box when the gripper closes (60) at the pick pose (+-2 degrees)
+//   * a box released at the place pose lands on the left belt; the left belt is always running
+//     and carries it off the end. A box released anywhere else falls to the floor.
 //
 // Simulation ports (the peripherals ignore these offsets):
 //   offset 62 (address 510)  result: the firmware is finished. 1 = completed, 2 = rejected (unsafe
@@ -25,13 +35,22 @@
 //
 // Cycle numbers count clock cycles from the end of reset (cycle 0 = first cycle after reset).
 module main_tb;
-    parameter MAXEV   = 30000;     // most recorded signal changes
+    parameter MAXEV   = 60000;     // most recorded signal changes
     parameter MAXSNAP = 20000;     // most recorded instruction snapshots (file stays a few MB)
     parameter MAXIN   = 256;       // most input events
 
     localparam GRIP_CLOSED = 60;   // same value as in arm_peripherals.v
     localparam BOX_TOL     = 2;    // degrees of position error allowed when picking the box up
-    localparam NSIG        = 22;
+    localparam NSIG        = 41;    // signals 0..21 arm and box, 22 progress (port), 25..40 conveyor world
+
+    // conveyor world constants (units are millimetre-like belt units, one unit per belt step)
+    localparam NSLOT   = 8;         // boxes that can exist at the same time
+    localparam D_PICK  = 260;       // pickup stop, measured from the far end of the right belt
+    localparam SPACING = 100;       // a new box is put on the right belt when the last one moved this far
+    localparam GAP     = 60;        // boxes queue with this distance between them
+    localparam EXIT_V  = 260;       // length of the left belt
+    localparam R_DIV   = 4;         // clock cycles per step of the right belt
+    localparam L_DIV   = 16;        // clock cycles per step of the left belt
 
     reg clk = 0, rst = 1;
     reg start_btn = 0, estop_btn = 0, box_here = 0;
@@ -83,6 +102,16 @@ module main_tb;
     reg [15:0] prev_sig [0:NSIG-1];
     reg        first_sample;
 
+    // ------------------------------------------------------------------ conveyor world state
+    // slot states: 0 free, 1 on the right belt, 2 carried by the gripper, 3 on the left belt, 4 on the floor
+    reg        conv_on, conv_here;
+    reg [15:0] pick_b, pick_s, pick_e, place_b, place_s, place_e;
+    reg [2:0]  cs_state [0:NSLOT-1];
+    reg [15:0] cs_pos   [0:NSLOT-1];       // distance along the belt the box is on
+    reg [15:0] cs_next  [0:NSLOT-1];
+    integer    r_cnt, l_cnt, n_picked, n_placed, n_dropped;
+    reg [151:0] cv_vec, prev_cv;           // all conveyor signals in one vector (fast change detection)
+
     // All watched signals in one vector, so a cycle in which nothing changed is detected with
     // a single comparison (looping over every signal in every cycle makes the simulation slow).
     wire [136:0] sig_vec = {pos_base, pos_shoulder, pos_elbow, pos_grip,
@@ -114,7 +143,12 @@ module main_tb;
             19: sig_value = box_s;
             20: sig_value = box_e;
             21: sig_value = box_present;
-            default: sig_value = 0;
+            default: begin
+                if (i >= 25 && i <= 40)
+                    sig_value = (((i - 25) % 2) == 0) ? cs_state[(i - 25) / 2] : cs_pos[(i - 25) / 2];
+                else
+                    sig_value = 0;
+            end
         endcase
     endfunction
 
@@ -143,6 +177,22 @@ module main_tb;
             20: sig_name = "box_elbow";
             21: sig_name = "box_present";
             22: sig_name = "progress";
+            25: sig_name = "cv0_state";
+            26: sig_name = "cv0_pos";
+            27: sig_name = "cv1_state";
+            28: sig_name = "cv1_pos";
+            29: sig_name = "cv2_state";
+            30: sig_name = "cv2_pos";
+            31: sig_name = "cv3_state";
+            32: sig_name = "cv3_pos";
+            33: sig_name = "cv4_state";
+            34: sig_name = "cv4_pos";
+            35: sig_name = "cv5_state";
+            36: sig_name = "cv5_pos";
+            37: sig_name = "cv6_state";
+            38: sig_name = "cv6_pos";
+            39: sig_name = "cv7_state";
+            40: sig_name = "cv7_pos";
             default: sig_name = "?";
         endcase
     endfunction
@@ -236,6 +286,99 @@ module main_tb;
     reg done;
     reg near;
 
+    // ------------------------------------------------------------------ conveyor world
+    function near_pose(input [15:0] b, input [15:0] sh, input [15:0] el);
+        near_pose = absdiff(pos_base, b) <= BOX_TOL && absdiff(pos_shoulder, sh) <= BOX_TOL &&
+                    absdiff(pos_elbow, el) <= BOX_TOL;
+    endfunction
+
+    integer front_slot, carried_slot, free_slot, ca, cb;
+    reg blocked, spawn_ok, cv_dirty;
+
+    // the queue on the right belt at the start: four boxes, the first one at the pickup stop
+    task conveyor_init;
+        integer q;
+        begin
+            for (q = 0; q < NSLOT; q = q + 1) begin cs_state[q] = 0; cs_pos[q] = 0; end
+            for (q = 0; q < 4; q = q + 1) begin cs_state[q] = 1; cs_pos[q] = D_PICK - q * GAP; end
+            r_cnt = 0; l_cnt = 0;
+            n_picked = 0; n_placed = 0; n_dropped = 0;
+            front_slot = 0; carried_slot = -1;
+            conv_here = 0; cv_dirty = 1;
+        end
+    endtask
+
+    // one clock cycle of the conveyor world (the work per cycle is small: the belts only step every
+    // few cycles, and the box at the stop and the box in the gripper are remembered)
+    task conveyor_step;
+        begin
+            // ---- right belt: boxes move toward the stop and queue up behind each other ----
+            r_cnt = r_cnt + 1;
+            if (r_cnt >= R_DIV) begin
+                r_cnt = 0;
+                for (ca = 0; ca < NSLOT; ca = ca + 1) cs_next[ca] = cs_pos[ca];
+                for (ca = 0; ca < NSLOT; ca = ca + 1) begin
+                    if (cs_state[ca] == 1) begin
+                        blocked = (cs_pos[ca] >= D_PICK);
+                        for (cb = 0; cb < NSLOT; cb = cb + 1)
+                            if (cs_state[cb] == 1 && cs_pos[cb] > cs_pos[ca] && (cs_pos[cb] - cs_pos[ca]) <= GAP)
+                                blocked = 1;
+                        if (!blocked) begin cs_next[ca] = cs_pos[ca] + 1; cv_dirty = 1; end
+                    end
+                end
+                for (ca = 0; ca < NSLOT; ca = ca + 1) cs_pos[ca] = cs_next[ca];
+                // a new box is put on the far end as soon as there is room
+                spawn_ok = 1;
+                free_slot = -1;
+                front_slot = -1;
+                for (ca = 0; ca < NSLOT; ca = ca + 1) begin
+                    if (cs_state[ca] == 1 && cs_pos[ca] < SPACING) spawn_ok = 0;
+                    if (cs_state[ca] == 0 && free_slot < 0) free_slot = ca;
+                    if (cs_state[ca] == 1 && cs_pos[ca] == D_PICK) front_slot = ca;
+                end
+                if (spawn_ok && free_slot >= 0) begin cs_state[free_slot] = 1; cs_pos[free_slot] = 0; cv_dirty = 1; end
+            end
+
+            // ---- left belt: boxes move away and fall off the end ----
+            l_cnt = l_cnt + 1;
+            if (l_cnt >= L_DIV) begin
+                l_cnt = 0;
+                for (ca = 0; ca < NSLOT; ca = ca + 1) begin
+                    if (cs_state[ca] == 3) begin
+                        cs_pos[ca] = cs_pos[ca] + 1;
+                        if (cs_pos[ca] > EXIT_V) begin cs_state[ca] = 0; cs_pos[ca] = 0; end
+                        cv_dirty = 1;
+                    end
+                end
+            end
+
+            // ---- the arm: pick up at the stop, release onto the left belt (or the floor) ----
+            if (carried_slot >= 0) begin
+                if (pos_grip < GRIP_CLOSED) begin                    // gripper opened: the box is let go
+                    if (near_pose(place_b, place_s, place_e)) begin
+                        cs_state[carried_slot] = 3; cs_pos[carried_slot] = 0; n_placed = n_placed + 1;
+                    end else begin
+                        cs_state[carried_slot] = 4; cs_pos[carried_slot] = 0; n_dropped = n_dropped + 1;
+                    end
+                    carried_slot = -1; cv_dirty = 1;
+                end
+            end else if (front_slot >= 0 && pos_grip == GRIP_CLOSED && near_pose(pick_b, pick_s, pick_e)) begin
+                cs_state[front_slot] = 2; cs_pos[front_slot] = 0; n_picked = n_picked + 1;
+                carried_slot = front_slot; front_slot = -1; cv_dirty = 1;
+            end
+            // object sensor of the gripper: a box is held, or the gripper is at the box
+            conv_here = (carried_slot >= 0) || (front_slot >= 0 && near_pose(pick_b, pick_s, pick_e));
+
+            if (cv_dirty) begin
+                for (ca = 0; ca < NSLOT; ca = ca + 1) begin
+                    cv_vec[ca * 19 +: 3] = cs_state[ca];
+                    cv_vec[ca * 19 + 3 +: 16] = cs_pos[ca];
+                end
+                cv_dirty = 0;
+            end
+        end
+    endtask
+
     // Apply input events that are due, update the box, record signal changes.
     task step_world;
         begin
@@ -247,6 +390,13 @@ module main_tb;
                     3: begin
                         box_present = 1; box_carried = 0;
                         box_b = in_a0[in_idx]; box_s = in_a1[in_idx]; box_e = in_a2[in_idx];
+                    end
+                    4: begin
+                        conv_on = 1; conveyor_init;
+                        pick_b = in_a0[in_idx]; pick_s = in_a1[in_idx]; pick_e = in_a2[in_idx];
+                    end
+                    5: begin
+                        place_b = in_a0[in_idx]; place_s = in_a1[in_idx]; place_e = in_a2[in_idx];
                     end
                     default: ;
                 endcase
@@ -263,11 +413,14 @@ module main_tb;
             end else if (near && pos_grip == GRIP_CLOSED) begin
                 box_carried = 1;                                             // gripper closed on the box
             end
-            box_here = box_present && (box_carried || near);
+            if (conv_on) conveyor_step;
+            box_here = (box_present && (box_carried || near)) || (conv_on && conv_here);
 
             // ---- record changes of any arm signal ----
-            for (i = 0; i < NSIG && (first_sample || sig_vec !== prev_vec); i = i + 1) begin
-                if (first_sample || sig_value(i) !== prev_sig[i]) begin
+            for (i = 0; i < NSIG && (first_sample || sig_vec !== prev_vec || cv_vec !== prev_cv); i = i + 1) begin
+                // 22 is the progress port (written by the firmware, not a watched signal),
+                // 25 and up belong to the conveyor world and only exist when it is switched on
+                if (i != 22 && i != 23 && i != 24 && (i < 25 || conv_on) && (first_sample || sig_value(i) !== prev_sig[i])) begin
                     // while the box is carried its position follows the arm; do not record that
                     if (!(box_carried && i >= 18 && i <= 20)) begin
                         if (n_ev < MAXEV) begin
@@ -281,6 +434,7 @@ module main_tb;
             // while the box is carried the box position bits keep changing but are not recorded,
             // so remember the vector only when every recordable signal has been handled
             prev_vec = sig_vec;
+            prev_cv = cv_vec;
             first_sample = 0;
 
             // ---- record one snapshot per finished instruction ----
@@ -328,8 +482,10 @@ module main_tb;
             $fwrite(fd, " \"summary\": {\"total_cycles\": %0d, \"instructions\": %0d, \"result\": \"%0s\",\n", cycle, instr_count, result_text);
             $fwrite(fd, "  \"final\": {\"base\": %0d, \"shoulder\": %0d, \"elbow\": %0d, \"grip\": %0d,\n", pos_base, pos_shoulder, pos_elbow, pos_grip);
             $fwrite(fd, "            \"limits\": %0d, \"led_fault\": %0d, \"buzzer\": %0d, \"estop_latched\": %0d},\n", limits, led_fault, buzzer, estop_latched);
-            $fwrite(fd, "  \"box\": {\"present\": %0d, \"carried\": %0d, \"base\": %0d, \"shoulder\": %0d, \"elbow\": %0d}}\n}\n",
+            $fwrite(fd, "  \"box\": {\"present\": %0d, \"carried\": %0d, \"base\": %0d, \"shoulder\": %0d, \"elbow\": %0d},\n",
                     box_present, box_carried, box_b, box_s, box_e);
+            $fwrite(fd, "  \"conveyor\": {\"enabled\": %0d, \"picked\": %0d, \"placed\": %0d, \"dropped\": %0d}}\n}\n",
+                    conv_on, n_picked, n_placed, n_dropped);
             $fclose(fd);
         end
     endtask
@@ -366,6 +522,9 @@ module main_tb;
 
         // ---- initial state ----
         box_present = 0; box_carried = 0; box_b = 0; box_s = 0; box_e = 0;
+        conv_on = 0; conv_here = 0; cv_vec = 0; prev_cv = 0;
+        pick_b = 45; pick_s = 100; pick_e = 60; place_b = 135; place_s = 100; place_e = 60;
+        n_picked = 0; n_placed = 0; n_dropped = 0;
         n_ev = 0; ev_dropped = 0; n_snap = 0; instr_count = 0;
         first_sample = 1; prev_state = 3'd0; fetch_pc = 0;
         sim_code = 0; stop_countdown = -1; fault_cycles = 0; done = 0;

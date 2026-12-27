@@ -83,7 +83,10 @@ def create_app(config=None):
 
     @app.route("/api/default")
     def default():
-        return jsonify(sc.default_scenario())
+        # the page starts with the conveyor demo; ?mode=table gives the older single-box pick and place
+        if request.args.get("mode") == "table":
+            return jsonify(sc.default_scenario())
+        return jsonify(sc.demo_scenario())
 
     @app.route("/api/firmware")
     def firmware():

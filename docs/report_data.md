@@ -53,3 +53,17 @@ A program of N executed instructions therefore needs 4N - 1 cycles to reach HALT
 | home | 14339 | 1212 |
 
 In the default run the arm moves for 2690 of 14403 cycles (19 %). The rest is the processor checking angles, sending targets and waiting out the pauses.
+
+## Conveyor demo (default of the web page)
+
+The conveyors are part of the simulated world, not hardware. Servo speed 12 clock cycles per degree.
+
+| Item | Value |
+|---|---|
+| Waypoints in the loop | 5 |
+| Round length (min to max of 4 rounds) | 10988 to 11020 clock cycles |
+| Round length in time at 100 MHz | about 110 us |
+| Instructions per round | 2747 |
+| Arm moving during a round | 44 % |
+| Boxes taken / put on the left belt / dropped in 60000 cycles | 5 / 5 / 0 |
+| Signal changes in a demo trace of 28,000 cycles | about 2,800 |

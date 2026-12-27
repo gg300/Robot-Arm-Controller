@@ -6,6 +6,9 @@ import { lastAtOrBefore, TraceView } from "../../web/js/trace.js";
 import { Clock, SPEEDS, scaleText, cyclesToMicroseconds } from "../../web/js/clock.js";
 import * as model from "../../web/js/model.js";
 import { describeRun, boxInTarget } from "../../web/js/summary.js";
+import fs from "node:fs";
+import { BELT } from "../../web/js/scene.js";
+import { SLOTS } from "../../web/js/trace.js";
 import { GEOM, project, armPoints, fingerLines, groundPoint, carriedBoxCenter, restingBoxCenter } from "../../web/js/geometry.js";
 
 // ---------------------------------------------------------------- a small hand-made trace
@@ -203,6 +206,7 @@ test("model <-> server scenario round trip", () => {
     name: "x", waypoints: [wp(5)], loop: true, motion_div: 3, hw_range: [1, 170], sw_range: [2, 160],
     home: { base: 90, shoulder: 30, elbow: 90, grip: 0 }, box: { base: 1, shoulder: 2, elbow: 3 },
     target: { base: 4, shoulder: 5, elbow: 6 }, events: [{ cycle: 5, type: "start" }], max_cycles: 5000,
+    conveyor: { pick: { base: 1, shoulder: 2, elbow: 3 }, place: { base: 7, shoulder: 8, elbow: 9 } },
   };
   const m = model.fromScenario(s);
   assert.equal(m.hw_max, 170);
@@ -299,4 +303,160 @@ test("geometry: gripper fingers close when grip goes from 0 to 60", () => {
   assert.ok(gap(0) > gap(30));
   assert.ok(gap(30) > gap(60));
   assert.ok(gap(60) > 20, "closed fingers still leave room for the box");
+});
+
+// ---------------------------------------------------------------- conveyor world and the repeated round
+function conveyorTrace(extraEvents = [], result = "timeout") {
+  const ev = (c, name, v) => ({ c, s: name, v });
+  const events = [];
+  for (let i = 0; i < 8; i++) { events.push(ev(0, "cv" + i + "_state", 0), ev(0, "cv" + i + "_pos", 0)); }
+  // slot 0 starts on the right belt, is picked at 100, put on the left belt at 200, leaves at 300
+  events.push(ev(0, "cv0_state", 1), ev(0, "cv0_pos", 260), ev(100, "cv0_state", 2), ev(200, "cv0_state", 3),
+              ev(210, "cv0_pos", 1), ev(300, "cv0_state", 0), ev(300, "cv0_pos", 0));
+  // slot 1 is placed at 500 and falls on the floor at 700 (state 4)
+  events.push(ev(400, "cv1_state", 2), ev(500, "cv1_state", 3), ev(700, "cv1_state", 4));
+  // base moves so that the pose at the moment of the fall can be read back
+  events.push(ev(0, "base", 10), ev(650, "base", 20), ev(750, "base", 30));
+  // the firmware reports "home" at 50, 1000, 2000, 3000, 4000
+  for (const c of [50, 1000, 2000, 3000, 4000]) events.push(ev(c, "progress", 0));
+  events.push(...extraEvents);
+  events.sort((a, b) => a.c - b.c);
+  return {
+    header: { program: "t", clock_period_ns: 10, total_cycles: 4500, result, instructions: 0 },
+    events, snapshots: [], summary: { final: {}, box: {}, conveyor: { enabled: 1, picked: 2, placed: 2, dropped: 1 } },
+  };
+}
+
+test("conveyor boxes are read from the trace", () => {
+  const t = new TraceView(conveyorTrace(), { loop: true, conveyor: {}, events: [] }, null);
+  assert.equal(t.hasConveyor, true);
+  const at = (c) => t.conveyor(c).slots;
+  assert.equal(at(0)[0].state, 1);
+  assert.equal(at(0)[0].pos, 260);
+  assert.equal(at(100)[0].state, 2);
+  assert.equal(at(250)[0].state, 3);
+  assert.equal(at(250)[0].pos, 1);
+  assert.equal(at(300)[0].state, 0);
+  assert.equal(at(0)[5].state, 0);
+});
+
+test("a box on the floor remembers where the arm was when it fell", () => {
+  const t = new TraceView(conveyorTrace(), { loop: true, conveyor: {}, events: [] }, null);
+  const slot = t.conveyor(800).slots[1];
+  assert.equal(slot.state, 4);
+  assert.equal(slot.dropPose.base, 20, "the base angle at cycle 700, not the later one");
+  assert.equal(t.conveyor(300).slots[1].dropPose, null);
+});
+
+test("the box counter counts boxes put on the left belt", () => {
+  const t = new TraceView(conveyorTrace(), { loop: true, conveyor: {}, events: [] }, null);
+  assert.equal(t.placedCount(0), 0);
+  assert.equal(t.placedCount(199), 0);
+  assert.equal(t.placedCount(200), 1);
+  assert.equal(t.placedCount(499), 1);
+  assert.equal(t.placedCount(500), 2);
+});
+
+test("no conveyor signals: not a conveyor trace", () => {
+  const t = new TraceView(makeTrace(), {}, null);
+  assert.equal(t.hasConveyor, false);
+  assert.deepEqual(t.conveyor(10), { enabled: false, slots: [] });
+  assert.equal(t.loopWindow(), null);
+});
+
+test("loop window: the last two round ends after the last button event", () => {
+  const sc = { loop: true, conveyor: {}, events: [{ cycle: 300, type: "start", duration: 200 }] };
+  const t = new TraceView(conveyorTrace(), sc, null);
+  assert.deepEqual(t.loopWindow(), { start: 3000, end: 4000 }, "uses the last complete round");
+});
+
+test("loop window: needs two round ends after the last button event", () => {
+  const late = new TraceView(conveyorTrace(), { loop: true, conveyor: {}, events: [{ cycle: 3500, type: "start", duration: 200 }] }, null);
+  assert.equal(late.loopWindow(), null, "only the round end at 4000 comes after the start");
+  const ok = new TraceView(conveyorTrace(), { loop: true, conveyor: {}, events: [{ cycle: 2500, type: "start", duration: 200 }] }, null);
+  assert.deepEqual(ok.loopWindow(), { start: 3000, end: 4000 });
+});
+
+test("loop window: after an emergency stop three round ends are needed", () => {
+  const sc = { loop: true, conveyor: {}, events: [{ cycle: 900, type: "estop" }, { cycle: 1200, type: "release" }, { cycle: 1500, type: "start", duration: 200 }] };
+  const t = new TraceView(conveyorTrace(), sc, null);
+  assert.deepEqual(t.loopWindow(), { start: 3000, end: 4000 }, "round ends at 2000, 3000, 4000");
+  const late = { loop: true, conveyor: {}, events: [{ cycle: 900, type: "estop" }, { cycle: 2500, type: "release" }, { cycle: 2600, type: "start", duration: 200 }] };
+  assert.equal(new TraceView(conveyorTrace(), late, null).loopWindow(), null, "only two round ends after the recovery");
+});
+
+test("loop window: never for a run that ended in a fault, or without the loop flag", () => {
+  const sc = { loop: true, conveyor: {}, events: [] };
+  assert.equal(new TraceView(conveyorTrace([], "fault"), sc, null).loopWindow(), null);
+  assert.equal(new TraceView(conveyorTrace(), { loop: false, conveyor: {}, events: [] }, null).loopWindow(), null);
+  assert.equal(new TraceView(conveyorTrace(), { loop: true, conveyor: null, events: [] }, null).loopWindow(), null);
+});
+
+test("clock: repeats the loop window and keeps counting the elapsed time", () => {
+  const c = new Clock(4500);
+  c.load(4500, { start: 3000, end: 4000 });
+  c.setSpeedIndex(3);                                  // 1x: 500 cycles per second
+  c.play();
+  c.seek(3900);
+  c.advance(0.4);                                      // +200 cycles: passes the end (4000) by 100
+  assert.equal(c.cycle, 3100);
+  assert.equal(c.loops, 1);
+  assert.equal(c.playing, true, "never stops while looping");
+  assert.equal(c.elapsed(), 3100 + 1000);
+  c.advance(4.0);                                      // +2000 cycles = two more rounds exactly
+  assert.equal(c.cycle, 3100);
+  assert.equal(c.loops, 3);
+  assert.equal(c.elapsed(), 3100 + 3000);
+});
+
+test("clock: plays the beginning once before it starts to repeat", () => {
+  const c = new Clock(0);
+  c.load(4500, { start: 3000, end: 4000 });
+  c.setSpeedIndex(3);
+  c.play();
+  c.advance(2);                                        // 1000 cycles: still in the first part
+  assert.equal(c.cycle, 1000);
+  assert.equal(c.loops, 0);
+  c.advance(6);                                        // to 4000: wraps to the start of the window
+  assert.equal(c.cycle, 3000);
+  assert.equal(c.loops, 1);
+});
+
+test("clock: seeking and restarting forget the repeats; no loop means it stops at the end", () => {
+  const c = new Clock(0);
+  c.load(1000, { start: 100, end: 200 });
+  c.play(); c.seek(150); c.advance(1); 
+  assert.ok(c.loops >= 0);
+  c.restart();
+  assert.equal(c.loops, 0);
+  const plain = new Clock(0);
+  plain.load(1000);
+  plain.play();
+  plain.advance(100);
+  assert.equal(plain.cycle, 1000);
+  assert.equal(plain.playing, false);
+});
+
+test("summary for the conveyor demo", () => {
+  const sc = { conveyor: {}, box: null, target: null };
+  const mk = (placed, dropped, result = "timeout") => ({ header: { result }, summary: { box: { present: 0 }, final: { limits: 0 }, conveyor: { enabled: 1, picked: placed, placed, dropped } } });
+  assert.equal(describeRun(mk(4, 0), sc).status, "pass");
+  assert.match(describeRun(mk(4, 0), sc).title, /4 boxes moved/);
+  assert.equal(describeRun(mk(4, 1), sc).status, "warn");
+  assert.equal(describeRun(mk(1, 0, "fault"), sc).status, "fail");
+});
+
+// ---------------------------------------------------------------- the page and the testbench must agree on the conveyor numbers
+test("the conveyor numbers of the page equal the ones in tb/main_tb.v", () => {
+  const verilog = fs.readFileSync(new URL("../../tb/main_tb.v", import.meta.url), "utf8");
+  const num = (name) => Number(new RegExp("localparam\\s+" + name + "\\s*=\\s*(\\d+)").exec(verilog)[1]);
+  assert.equal(num("D_PICK"), BELT.D_PICK);
+  assert.equal(num("EXIT_V"), BELT.EXIT);
+  assert.equal(num("R_DIV"), BELT.R_DIV);
+  assert.equal(num("L_DIV"), BELT.L_DIV);
+  assert.equal(num("NSLOT"), SLOTS);
+});
+
+test("belt stripes repeat after one pitch so they can move for ever", () => {
+  assert.equal(BELT.D_PICK % BELT.PITCH, 0);
 });

@@ -16,6 +16,7 @@ function numberInput(value, onInput) {
   input.type = "number";
   input.step = "1";
   input.value = value === null || Number.isNaN(value) ? "" : String(value);
+  input.defaultValue = input.value;           // also as an attribute: visible when the page is saved or inspected
   input.addEventListener("input", () => onInput(input.value === "" ? NaN : Number(input.value), input));
   return input;
 }

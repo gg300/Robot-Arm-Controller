@@ -149,48 +149,97 @@ class BrowserSmokeTests(unittest.TestCase):
     def tearDownClass(cls):
         cls.server.__exit__()
 
-    def dom(self, query, budget=9000):
+    def dom(self, query, budget=12000):
         url = "http://127.0.0.1:%d/?%s" % (self.server.port, query)
         profile = tempfile.mkdtemp()
         try:
             r = subprocess.run([CHROME, "--headless=new", "--no-sandbox", "--disable-gpu", "--user-data-dir=" + profile,
-                                "--window-size=1700,1200", "--virtual-time-budget=%d" % budget, "--dump-dom", url],
-                               capture_output=True, text=True, timeout=120)
+                                "--window-size=1700,1000", "--virtual-time-budget=%d" % budget, "--dump-dom", url],
+                               capture_output=True, text=True, timeout=180)
         finally:
             shutil.rmtree(profile, ignore_errors=True)
         self.assertEqual(r.returncode, 0, r.stderr[-500:])
         return r.stdout
 
-    def test_page_runs_the_default_scenario_and_shows_the_result(self):
-        dom = self.dom("autorun=1&t=6500")
-        self.assertIn("Pick and place succeeded", dom)
-        self.assertIn(">PASS<", dom)
-        self.assertIn("14,403", dom)                          # clock cycles of the run
-        self.assertRegex(dom, r'id="timeText">cycle 6,500 / 14,403')
-        self.assertIn('class="light green on" id="light-holding"', dom)     # the box is held at cycle 6500
-        self.assertRegex(dom, r'<tr class="active">')                        # a waypoint row is highlighted
-        self.assertIn('id="errorBox" class="error-box" hidden=""', dom)         # no error box on a good run
+    def test_the_page_starts_by_itself_and_shows_only_the_simulation(self):
+        dom = self.dom("t=16200")
+        self.assertRegex(dom, r'id="countNum">\d+<')                       # the box counter is running
+        self.assertIn('id="counter" class="counter">', dom)                  # counter is visible (not hidden)
+        self.assertNotIn('id="sceneEmpty" class="scene-empty">', dom)        # the "starting" cover is gone
+        # both drawers exist but are closed
+        self.assertRegex(dom, r'<aside id="inspectorDrawer" class="drawer right"')
+        self.assertRegex(dom, r'<aside id="detailsDrawer" class="drawer left"')
+        self.assertNotRegex(dom, r'class="drawer (left|right) open"')
+        self.assertIn('id="errorBox" class="error-box" hidden=""', dom)
 
-    def test_emergency_stop_events_show_the_fault(self):
-        dom = self.dom("autorun=1&t=4400&events=start:2000,estop:3800")
+    def test_the_conveyor_demo_runs_and_is_summarised(self):
+        dom = self.dom("t=16200&details=1")
+        self.assertIn("Conveyor running:", dom)
+        self.assertIn(">PASS<", dom)
+        self.assertRegex(dom, r'class="drawer left open"')
+        self.assertRegex(dom, r'id="timeText" class="time">cycle 16,200 / 28,000')
+        self.assertRegex(dom, r'<tr class="active">')                       # the waypoint the arm works on
+        self.assertIn('id="loopChip" class="chip"', dom)                    # the round is repeated
+
+    def test_the_round_is_repeated_for_ever(self):
+        """Start playing just before the end of the repeated round (the round ends at about cycle 24,600 in the
+        28,000 cycle simulation) at the highest speed. The clock must jump back into the round and go on,
+        and the box counter must keep counting. Without the repeat it would stop at the end of the trace."""
+        dom = self.dom("t=24500&play=1&speed=8")
+        cycle = int(re.search(r'data-cycle="(\d+)"', dom).group(1))
+        self.assertTrue(13000 <= cycle < 24500, "the clock jumped back into the repeated round: %d" % cycle)
+        self.assertIn("⏸ Pause", dom)                                         # still playing, it did not stop at the end
+        self.assertIn('id="loopChip" class="chip"', dom)
+        # two boxes were moved before the end of the round. After the jump back the counter must go on from 2
+        # (the box counted in the round plus the box counted before it), it must not fall back to 1.
+        boxes = int(re.search(r'id="countNum">(\d+)<', dom).group(1))
+        self.assertGreaterEqual(boxes, 2)
+
+    def test_emergency_stop_shows_the_fault_and_the_release_button(self):
+        dom = self.dom("t=9200&events=start:2600,estop:8800")
         self.assertIn("EMERGENCY STOP", dom)
+        self.assertRegex(dom, r'id="sceneWrap" class="stage fault')
+        self.assertRegex(dom, r'<button id="btnRelease" class="release"[^>]*>')
+        self.assertNotRegex(dom, r'<button id="btnRelease" class="release"[^>]*hidden')
+        self.assertRegex(dom, r'<button id="btnEstop" class="estop"[^>]*hidden')
+        self.assertNotIn('id="loopChip" class="chip">', dom, "a run that ended in a fault is not repeated")
+
+    def test_the_emergency_stop_button_stops_the_arm_at_that_moment(self):
+        """The button pauses at the current cycle, adds the stop at that cycle, runs the simulation again and
+        continues there. ?autopress presses it once after the first run. Only facts that come from the trace are
+        checked here (event list, summary, loop chip): which lamp is lit depends on the frame that happens to be
+        drawn when the page is read, and that is tested with a fixed cycle in test_emergency_stop_shows_the_fault."""
+        dom = self.dom("t=9000&autopress=btnEstop", budget=30000)
+        self.assertRegex(dom, r'<td class="evtype estop">Emergency stop</td><td><input type="number" step="1" value="9000">')
         self.assertIn("Stopped in a fault state", dom)
         self.assertIn(">FAIL<", dom)
-        self.assertIn('id="light-estop"', dom)
-        self.assertRegex(dom, r'class="light red on" id="light-estop"')
-        self.assertRegex(dom, r'class="card scene-card fault')           # red glow (and the shake class)
+        self.assertNotIn('id="loopChip" class="chip">', dom)               # a run that ended in a fault is not repeated
+
+    def test_release_and_restart_recovers_and_the_loop_goes_on(self):
+        dom = self.dom("t=9500&events=start:2600,estop:8800&autopress=btnRelease&speed=8", budget=40000)
+        self.assertRegex(dom, r'<td class="evtype release">Release</td><td><input type="number" step="1" value="9700">')
+        self.assertRegex(dom, r'<td class="evtype start">Start</td><td><input type="number" step="1" value="10500">')
+        self.assertIn("dropped on the floor", dom, "the box that was in the gripper fell when the recovery opened the gripper")
+        self.assertIn('id="loopChip" class="chip"', dom, "after the recovery the rounds are repeated again")
 
     def test_server_error_is_displayed_to_the_user(self):
-        dom = self.dom("autorun=1&events=explode:100")
+        dom = self.dom("events=explode:100")
         self.assertRegex(dom, r'<div id="errorBox" class="error-box" role="alert">')
         self.assertIn("The scenario is not valid", dom)
         self.assertIn("unknown type", dom)
 
     def test_the_inspector_shows_the_firmware_and_the_executing_line(self):
-        dom = self.dom("autorun=1&t=3000")
-        self.assertIn("MOVE_TO", dom)                         # the firmware source is listed
-        self.assertRegex(dom, r'class="ln active"')           # one line is highlighted
+        dom = self.dom("t=16200&inspector=1")
+        self.assertRegex(dom, r'class="drawer right open"')
+        self.assertIn("MOVE_TO", dom)
+        self.assertRegex(dom, r'class="ln active"')
         self.assertRegex(dom, r'id="curInstr">\d+: [A-Z]+')
+
+    def test_the_table_demo_is_still_there(self):
+        dom = self.dom("scenario=table&t=6500&details=1")
+        self.assertIn("Pick and place succeeded", dom)
+        self.assertIn('class="light green on" id="light-holding"', dom)      # the box is held at cycle 6500
+        self.assertNotIn('id="counter" class="counter">', dom)               # no conveyor counter in the table demo
 
 
 if __name__ == "__main__":

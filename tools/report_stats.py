@@ -106,6 +106,40 @@ def main():
     lines += ["", "In the default run the arm moves for %d of %d cycles (%.0f %%). The rest is the processor checking angles, "
               "sending targets and waiting out the pauses." % (moving, steps, 100.0 * moving / steps)]
 
+    # ---- conveyor demo ----
+    demo = sc.demo_scenario()
+    demo["max_cycles"] = 60000
+    with tempfile.TemporaryDirectory() as d:
+        ctrace, _asm, _clean = sc.run_scenario(demo, d)
+    zeros = [e["c"] for e in ctrace["events"] if e["s"] == "progress" and e["v"] == 0]
+    rounds = [b - a for a, b in zip(zeros[1:], zeros[2:])]
+    instr_per_round = None
+    snaps = ctrace["snapshots"]
+    if len(zeros) >= 3:
+        instr_per_round = sum(1 for sn in snaps if zeros[1] < sn["c"] <= zeros[2])
+    moving = 0
+    start = None
+    for e in ctrace["events"]:
+        if e["s"] == "moving":
+            if e["v"] == 1 and start is None:
+                start = e["c"]
+            elif e["v"] == 0 and start is not None:
+                a, b = max(start, zeros[1]), min(e["c"], zeros[2])
+                moving += max(0, b - a)
+                start = None
+    conv = ctrace["summary"]["conveyor"]
+    lines += ["", "## Conveyor demo (default of the web page)", "",
+              "The conveyors are part of the simulated world, not hardware. Servo speed 12 clock cycles per degree.", "",
+              "| Item | Value |", "|---|---|",
+              "| Waypoints in the loop | %d |" % len(demo["waypoints"]),
+              "| Round length (min to max of %d rounds) | %d to %d clock cycles |" % (len(rounds), min(rounds), max(rounds)),
+              "| Round length in time at 100 MHz | about %.0f us |" % (sum(rounds) / len(rounds) * 10 / 1000),
+              "| Instructions per round | %s |" % instr_per_round,
+              "| Arm moving during a round | %.0f %% |" % (100.0 * moving / (zeros[2] - zeros[1])),
+              "| Boxes taken / put on the left belt / dropped in %d cycles | %d / %d / %d |" % (
+                  ctrace["header"]["total_cycles"], conv["picked"], conv["placed"], conv["dropped"]),
+              "| Signal changes in a demo trace of 28,000 cycles | about 2,800 |"]
+
     out = os.path.join(ROOT, "docs", "report_data.md")
     with open(out, "w") as f:
         f.write("\n".join(lines) + "\n")
