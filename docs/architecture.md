@@ -1,0 +1,196 @@
+# Architecture Notes
+
+Decisions made where the requirements left details open. Each one goes into the report.
+
+## 1. Registers
+
+| Name | Width | Notes |
+|------|-------|-------|
+| A | 16 | Accumulator. Left operand and result of every ALU instruction |
+| X, Y | 16 | General purpose. Selected by instruction bit 9 (0 = X, 1 = Y) |
+| PC | 16 | Reset value 0. Only the low 10 bits address memory |
+| SP | 16 | Reset value 1024 (empty stack). Only the low 10 bits address memory |
+| Flags | 4 | `{Z, N, C, V}`. Only ALU-class instructions change them |
+
+## 2. Memory map (word addressed, 1024 words, unified)
+
+| Range | Size | Use |
+|-------|------|-----|
+| 0 to 255 | 256 | Code. Reset vector = 0 |
+| 256 to 447 | 192 | Data: waypoint table, variables |
+| 448 to 511 | 64 | Peripheral registers (decoded, not RAM) |
+| 512 to 1023 | 512 | Stack, grows downward from 1023 |
+
+Direct load/store reach 0 to 511 (9-bit address). Branch/call reach 0 to 1023 (10-bit).
+
+Stack convention: PUSH = `SP <- SP-1; mem[SP] <- value`. POP = `value <- mem[SP]; SP <- SP+1`. CALL pushes PC+1. Reset SP = 1024, so the first push writes word 1023.
+
+## 3. Instruction formats
+
+```
+Memory : [15:10] opcode | [9] reg (0=X,1=Y) | [8:0] address
+Branch : [15:10] opcode | [9:0] address
+ALU    : [15:10] opcode | [9] reg (0=X,1=Y) | [8:0] immediate (zero-extended)
+```
+
+Instructions with no operand (RET, PUSH, POP, NOT, INC, DEC, NOP, HALT) ignore the low 10 bits and the assembler emits them as 0.
+
+## 4. Opcode table
+
+Opcode numbers are grouped so the control unit can decode by the top bits.
+
+### Control and memory (0x00 to 0x07)
+
+| Op | Mnemonic | Operation | Flags |
+|----|----------|-----------|-------|
+| 0x00 | NOP | nothing | none |
+| 0x01 | LD r, addr | r <- mem[addr] | none |
+| 0x02 | ST r, addr | mem[addr] <- r | none |
+| 0x03 | LDI r | A <- mem[r] (extension: load indirect, pointer in r) | none |
+| 0x04 | STI r | mem[r] <- A (extension: store indirect, pointer in r) | none |
+| 0x05 | PUSH | push A | none |
+| 0x06 | POP | pop into A | none |
+| 0x07 | HALT | stop the processor, raise `halted` | none |
+
+Design choice: the indirect forms use A as the data register and X or Y as the pointer. A table walk is: `LDI X` to read, then `MOV X`, `ADDI 1`, `MOVR X` to advance the pointer.
+
+### Branch (0x08 to 0x0E)
+
+| Op | Mnemonic | Operation |
+|----|----------|-----------|
+| 0x08 | BZ addr | if Z, PC <- addr |
+| 0x09 | BN addr | if N, PC <- addr |
+| 0x0A | BC addr | if C, PC <- addr |
+| 0x0B | BV addr | if V, PC <- addr |
+| 0x0C | BR addr | PC <- addr |
+| 0x0D | CALL addr | push PC+1, PC <- addr (the specification's JMP) |
+| 0x0E | RET | PC <- pop |
+
+### ALU, register form (0x10 to 0x23). Second operand B = X or Y
+
+| Op | Mnemonic | Operation | Flags |
+|----|----------|-----------|-------|
+| 0x10 | ADD r | A <- A + B | ZNCV |
+| 0x11 | SUB r | A <- A - B | ZNCV |
+| 0x12 | SHR r | A <- A >> B[4:0] (logical) | ZNC |
+| 0x13 | SHL r | A <- A << B[4:0] | ZNC |
+| 0x14 | ROR r | rotate right by B[3:0] | ZNC |
+| 0x15 | ROL r | rotate left by B[3:0] | ZNC |
+| 0x16 | MOV r | A <- B (register to accumulator) | ZN |
+| 0x17 | MUL r | A <- low 16 bits of A * B (unsigned) | ZNC |
+| 0x18 | DIV r | A <- A / B (unsigned) | ZNV |
+| 0x19 | MOD r | A <- A mod B (unsigned) | ZNV |
+| 0x1A | AND r | A <- A and B | ZNCV (C,V cleared) |
+| 0x1B | OR r | A <- A or B | ZNCV (C,V cleared) |
+| 0x1C | XOR r | A <- A xor B | ZNCV (C,V cleared) |
+| 0x1D | NOT | A <- not A | ZNCV (C,V cleared) |
+| 0x1E | CMP r | flags of A - B, A unchanged | ZNCV |
+| 0x1F | TST r | flags of A and B, A unchanged | ZNCV (C,V cleared) |
+| 0x20 | INC | A <- A + 1 | ZNCV |
+| 0x21 | DEC | A <- A - 1 | ZNCV |
+| 0x22 | MOVR r | r <- A (accumulator to register) | none |
+| 0x23 | (reserved) | | |
+
+MOVR is the one non-flag-changing instruction in the ALU group. It is a pure register transfer, so the "only ALU instructions change flags" rule still holds (it is classed with the transfer instructions).
+
+### ALU, immediate form (0x30 to 0x3A). B = zero-extended imm9
+
+| Op | Mnemonic | Operation |
+|----|----------|-----------|
+| 0x30 | MOVI imm | A <- imm |
+| 0x31 | ADDI imm | A <- A + imm |
+| 0x32 | SUBI imm | A <- A - imm |
+| 0x33 | CMPI imm | flags of A - imm |
+| 0x34 | ANDI imm | A <- A and imm |
+| 0x35 | ORI imm | A <- A or imm |
+| 0x36 | XORI imm | A <- A xor imm |
+| 0x37 | SHRI imm | A <- A >> imm[4:0] |
+| 0x38 | SHLI imm | A <- A << imm[4:0] |
+| 0x39 | TSTI imm | flags of A and imm |
+| 0x3A | MULI imm | A <- A * imm |
+
+The bit 9 selector is unused in immediate forms and is emitted as 0. To load a constant into X: `MOVI 5` then `MOVR X`.
+
+## 5. Flag rules
+
+| Flag | Meaning |
+|------|---------|
+| Z | result == 0 |
+| N | result bit 15 |
+| C (add) | carry out of bit 15 |
+| C (sub, cmp) | borrow: 1 if A < B unsigned |
+| C (shift) | last bit shifted out. Shift amount 0 gives C = 0 |
+| C (rotate) | bit that wrapped around. Amount 0 gives C = 0 |
+| C (mul) | 1 if the upper 16 bits of the 32-bit product are non-zero |
+| V (add) | signed overflow: operands share a sign and the result differs |
+| V (sub, cmp) | signed overflow: operands differ in sign and the result sign differs from A |
+| V (div, mod) | 1 only on divide by zero |
+| Logic ops | C = 0, V = 0 |
+
+Shift amount: SHR/SHL use 5 bits. An amount of 16 or more gives result 0. Rotates use the low 4 bits only.
+
+Divide or modulo by zero: result = 0, V = 1, no trap.
+
+Flags not listed for an instruction in the table are left unchanged by it. (Example: SHR leaves V unchanged.)
+
+## 6. Peripheral register map (base 448 = 0x1C0)
+
+| Addr | Offset | Name | Access | Description |
+|------|--------|------|--------|-------------|
+| 448 | 0 | TGT_BASE | W | target angle, base |
+| 449 | 1 | TGT_SHOULDER | W | target angle, shoulder |
+| 450 | 2 | TGT_ELBOW | W | target angle, elbow |
+| 451 | 3 | TGT_GRIP | W | target angle, gripper |
+| 452 | 4 | POS_BASE | R | actual angle |
+| 453 | 5 | POS_SHOULDER | R | actual angle |
+| 454 | 6 | POS_ELBOW | R | actual angle |
+| 455 | 7 | POS_GRIP | R | actual angle |
+| 456 | 8 | STATUS | R | see below |
+| 457 | 9 | CONTROL | W | see below |
+| 458 | 10 | INPUT | R | see below |
+| 459 | 11 | TICK | R | free-running counter |
+| 460 | 12 | TIMER_DIV | W | motion tick divider (clock cycles per degree step) |
+| 461 | 13 | SAFE_MIN | W | configurable safe range minimum |
+| 462 | 14 | SAFE_MAX | W | configurable safe range maximum |
+
+STATUS bits: 0 MOVING, 1 to 4 LIMIT_BASE..LIMIT_GRIP (latched), 5 HOLDING, 6 ESTOP_ACTIVE.
+CONTROL bits: 0 MOTOR_EN, 1 CLEAR_FAULT, 2 LED_RUN, 3 LED_FAULT, 4 BUZZER.
+INPUT bits: 0 START, 1 ESTOP_BTN.
+
+These addresses are a proposal and will be finalized with the peripheral milestone (Day 4).
+
+## 7. Control unit and clock cycles
+
+The control unit is a hardwired FSM with five states: FETCH, DECODE, EXECUTE, WRITEBACK and HALT. One instruction at a time, no pipeline.
+
+| State | What happens |
+|-------|--------------|
+| FETCH | IR <- mem[PC]; PC <- PC + 1 |
+| DECODE | Memory data register (MDR) <- mem[operand address]. Only LD, LDI, POP and RET use it; for the others it is harmless |
+| EXECUTE | Memory writes (ST, STI, PUSH, CALL). PC <- target for taken branches and CALL. PC <- MDR for RET |
+| WRITEBACK | Registers written: A, X, Y, SP and the flags |
+
+Design decision: every instruction uses all four states, so every instruction takes exactly **4 clock cycles**. This keeps the FSM trivial to explain and to test. The cost is that simple instructions such as NOP or BR waste cycles. A faster design could skip states that have nothing to do. This is a trade-off to mention in the report.
+
+| Instruction group | Cycles |
+|-------------------|--------|
+| All instructions (memory, branch, ALU, stack, call, return) | 4 |
+| HALT or undefined opcode | 3 (stops in EXECUTE and stays in HALT) |
+
+Measured by tb_cpu: a 6-instruction program followed by HALT reaches HALT after 27 cycles (6 x 4 + 3).
+
+Because PC is incremented in FETCH, CALL pushes the current PC, which is already the return address.
+
+Undefined opcodes stop the processor and raise the `illegal` output, so a corrupted program can not run wild.
+
+The sign extend unit exists as its own module, but the control unit always selects zero extend (see section 4).
+
+## 8. Module test status
+
+| Module | Testbench | Checks |
+|--------|-----------|--------|
+| alu | tb/modules/tb_alu.v | 58 |
+| regfile | tb/modules/tb_regfile.v | 10 |
+| memory + sign_extend | tb/modules/tb_memory.v | 21 |
+| control_unit | tb/modules/tb_control_unit.v | 67 |
+| cpu (hand-written machine code) | tb/modules/tb_cpu.v | 37 |
